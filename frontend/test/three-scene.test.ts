@@ -655,8 +655,18 @@ describe('buildThreeModel: placing devices by category', () => {
     expect(d.normal).toEqual([0, 1]);
   });
 
-  it('drops a path of fewer than two points', () => {
-    expect(devicesOf([{ id: 'c', categoryId: 'curtains-blinds', path: { kind: 'curtain', points: [[100, 200]] } }])).toEqual([]);
+  it('makes a path of one point a point device at that point', () => {
+    const one1 = (categoryId: CategoryId, kind: 'led-strip' | 'track' | 'curtain', rooms: Partial<RoomsInput> = {}) =>
+      one({ id: 'p', categoryId, plan: 'lighting', path: { kind, points: [[100, 200]] } }, rooms);
+    expect(one1('led-strips', 'led-strip')).toMatchObject({ shape: 'disc', at: [1, 2.3, 2], roomId: 'r1' });
+    expect(one1('track-lights', 'track')).toMatchObject({ shape: 'disc', at: [1, 2.6, 2] });
+    const curtain = one({ id: 'p', categoryId: 'curtains-blinds', path: { kind: 'curtain', points: [[20, 200]] } }, { walls: [{ from: [0, 0], to: [0, 400], thickness: 0.2 }] });
+    expect(curtain).toMatchObject({ shape: 'badge', at: [0.12, 1.5, 2], normal: [1, 0], roomId: 'r1' });
+    expect(one1('curtains-blinds', 'curtain').at).toEqual([1, 1.5, 2]);
+  });
+
+  it('gives no device for a path with no point', () => {
+    expect(devicesOf([{ id: 'c', categoryId: 'curtains-blinds', path: { kind: 'curtain', points: [] } }])).toEqual([]);
   });
 });
 
@@ -944,9 +954,37 @@ describe('threeStates', () => {
     expect(s.rooms).toEqual({});
   });
 
-  it('leaves out rooms with none on, and counts only lights, not switches or covers', () => {
-    const hass = makeHass({ states: { 'light.a': { state: 'off' }, 'switch.s': on(), 'cover.c': { state: 'open' } } });
+  it('leaves out rooms with none on, and counts no cover', () => {
+    const hass = makeHass({ states: { 'light.a': { state: 'off' }, 'switch.s': { state: 'off' }, 'cover.c': { state: 'open' } } });
     const s = states(hass, { dl1: entityLink('light.a'), dl2: entityLink('switch.s'), cv: entityLink('cover.c') });
+    expect(s.rooms).toEqual({});
+  });
+
+  it('lets a lamp on a relay glow warm white and light its room', () => {
+    const s = states(makeHass({ states: { 'switch.relay': on() } }), { dl1: entityLink('switch.relay') });
+    expect(s.devices['dl1']).toEqual({ status: 'on', color: '#ffb22e', level: 1 });
+    expect(s.rooms).toEqual({ r1: { color: '#ffb22e', level: 1 } });
+    // A fan on counts the same, and a light that is on wins over a relay that is on.
+    const fan = states(makeHass({ states: { 'fan.f': on() } }), { dl2: entityLink('fan.f') });
+    expect(fan.rooms).toEqual({ r1: { color: '#ffb22e', level: 1 } });
+    const both = states(makeHass({ states: { 'switch.relay': on(), 'light.a': on({ rgb_color: [0, 0, 255] }) } }), { dl1: entityLink('switch.relay'), dl2: entityLink('light.a') });
+    expect(both.rooms['r1']).toEqual({ color: '#805997', level: 1 });
+  });
+
+  it('prefers the lights of a device over its relay', () => {
+    const hass = makeHass({
+      states: { 'light.b': on({ rgb_color: [0, 0, 255] }), 'switch.r': on() },
+      devices: { dev: {} },
+      entities: { 'light.b': { device_id: 'dev' }, 'switch.r': { device_id: 'dev' } },
+    });
+    const s = states(hass, { dl1: { type: 'device', id: 'dev' } });
+    expect(s.devices['dl1']).toEqual({ status: 'on', color: '#0000ff', level: 1 });
+  });
+
+  it('keeps a smart switch linked to a light out of the room glow', () => {
+    const sl = deviceLevel([{ id: 'sw', categoryId: 'smart-switches', x: 250, y: 200 }]);
+    const s = threeStates(model(sl), homeOf(sl, { sw: entityLink('light.a') }), makeHass({ states: { 'light.a': on() } }));
+    expect(s.devices['sw']!.status).toBe('on');
     expect(s.rooms).toEqual({});
   });
 
@@ -998,5 +1036,102 @@ describe('threeStates', () => {
     const s = threeStates(fm, homeOf(fl, { dl4: entityLink('light.living'), dl6: entityLink('light.living') }), hass);
     expect(Object.keys(s.devices)).toHaveLength(fm.devices.length);
     expect(Object.keys(s.rooms)).toEqual(['room-living']);
+  });
+});
+
+describe('buildThreeModel: device placement, edge cases', () => {
+  it('finds the room of a marker exactly on a shared edge whatever the rounding', () => {
+    const a = room('a', [[0, 0], [333.33333, 0], [333.33333, 400], [0, 400]]);
+    const b = room('b', [[333.33333, 0], [600, 0], [600, 400], [333.33333, 400]]);
+    const spec: Spec = { id: 'e', categoryId: 'downlights', x: 333.33333, y: 100 };
+    expect(one(spec, { scale: 0.012, rooms: [a, b] }).roomId).toBe('a');
+    expect(one(spec, { scale: 0.012, rooms: [b, a] }).roomId).toBe('b');
+  });
+
+  it.each([
+    ['drawn left to right', { from: [0, 0], to: [500, 0], thickness: 0.2 }],
+    ['drawn right to left', { from: [500, 0], to: [0, 0], thickness: 0.2 }],
+  ] as [string, WallSpec][])('puts a marker on the centreline of a wall (%s) on the side of its room', (_n, wall) => {
+    const d = one(switchAt(100, 0), { walls: [wall] });
+    expect(d.roomId).toBe('r1');
+    expect(d.at).toEqual([1, 1.2, 0.12]);
+    expect(d.normal).toEqual([0, 1]);
+    const bottom = one(switchAt(100, 400), { walls: [{ ...wall, from: [wall.from[0], 400], to: [wall.to[0], 400] }] });
+    expect(bottom.normal).toEqual([0, -1]);
+  });
+
+  it('keeps today\'s side for a centreline marker that is in no room', () => {
+    const d = one(switchAt(100, -200), { walls: [{ from: [0, -200], to: [500, -200], thickness: 0.2 }] });
+    expect(d.roomId).toBeNull();
+    expect(d.normal).toEqual([0, 1]);
+  });
+
+  it('keeps the drawn length of a curtain across two collinear walls', () => {
+    const walls: WallSpec[] = [{ from: [0, 0], to: [300, 0], thickness: 0.2 }, { from: [300, 0], to: [600, 0], thickness: 0.2 }];
+    const d = one({ id: 'c', categoryId: 'curtains-blinds', path: { kind: 'curtain', points: [[100, 20], [450, 20]] } }, { walls, rooms: [room('r1', [[0, 0], [600, 0], [600, 400], [0, 400]])] });
+    expect(d.points).toEqual([[1, 0, 0.12], [4.5, 0, 0.12]]);
+    expect(d.at).toEqual([2.75, 1.3, 0.12]);
+  });
+
+  it('hangs a curtain drawn just outside an exterior wall on the inside face, in the room', () => {
+    const rooms = [room('main'), room('annex', [[600, 0], [800, 0], [800, 200], [600, 200]], { partOf: 'main' })];
+    const walls: WallSpec[] = [{ from: [0, 0], to: [500, 0], thickness: 0.2 }, { from: [600, 0], to: [800, 0], thickness: 0.2 }];
+    const d = one({ id: 'c', categoryId: 'curtains-blinds', path: { kind: 'curtain', points: [[100, -20], [300, -20]] } }, { rooms, walls });
+    expect(d).toMatchObject({ roomId: 'main', normal: [0, 1] });
+    expect(d.points).toEqual([[1, 0, 0.12], [3, 0, 0.12]]);
+    const piece = one({ id: 'c', categoryId: 'curtains-blinds', path: { kind: 'curtain', points: [[620, -20], [780, -20]] } }, { rooms, walls });
+    expect(piece.roomId).toBe('main');
+    expect(piece.normal).toEqual([0, 1]);
+  });
+
+  it('leaves a curtain outside the house where it was drawn when no room is behind the wall', () => {
+    const d = one({ id: 'c', categoryId: 'curtains-blinds', path: { kind: 'curtain', points: [[100, -20], [300, -20]] } }, { walls: [{ from: [0, -40], to: [500, -40], thickness: 0.2 }] });
+    expect(d.roomId).toBeNull();
+    expect(d.normal).toEqual([0, 1]);
+  });
+
+  it('hangs the curtain of the sample house inside', () => {
+    const m = model(fixtureLevel(fixture3d));
+    const cur1 = m.devices.find((d) => d.elementId === 'cur1')!;
+    expect(cur1.roomId).toBe('room-kitchen');
+    expect(cur1.normal).toEqual([0, 1]);
+    expect(cur1.points![0]![2]).toBeGreaterThan(100 * 0.012);
+  });
+
+  const corner: WallSpec[] = [{ from: [0, 0], to: [500, 0], thickness: 0.2 }, { from: [0, 0], to: [0, 400], thickness: 0.2 }];
+  it('mounts a marker near a corner on the first of two equally near walls', () => {
+    const d = one(switchAt(20, 20), { walls: corner });
+    expect(d.at).toEqual([0.2, 1.2, 0.12]);
+    expect(d.normal).toEqual([0, 1]);
+  });
+
+  it('mounts a marker past the end of a wall at the end of it', () => {
+    const d = one(switchAt(-30, 20), { walls: [wallTop] });
+    expect(d.at).toEqual([0, 1.2, 0.12]);
+    expect(d.normal).toEqual([0, 1]);
+    expect(one(switchAt(-60, 20), { walls: [wallTop] }).normal).toBeUndefined();
+  });
+
+  it('ignores a wall of no length', () => {
+    const d = one(switchAt(110, 100), { walls: [{ from: [100, 100], to: [100, 100], thickness: 0.2 }] });
+    expect(d.at).toEqual([1.1, 1.2, 1]);
+    expect(d.normal).toBeUndefined();
+  });
+
+  it.each<[string, unknown, number[]]>([
+    ['null', null, [1, 1.2, 0.12]],
+    ['a text height', { height: '2' }, [1, 1.2, 0.12]],
+    ['NaN', { height: NaN }, [1, 1.2, 0.12]],
+    ['Infinity', { height: Infinity }, [1, 1.2, 0.12]],
+    ['a negative height', { height: -1 }, [1, 1.2, 0.12]],
+    ['a wall of 3 points', { wall: [[0, 0], [1, 1], [2, 2]] }, [1, 1.2, 0.12]],
+    ['a wall of no length', { wall: [[300, 300], [300, 300]] }, [1, 1.2, 0.12]],
+    ['a wall of NaN', { wall: [[0, NaN], [5, 5]] }, [1, 1.2, 0.12]],
+    ['an empty entry', {}, [1, 1.2, 0.12]],
+    ['text', 'x', [1, 1.2, 0.12]],
+  ])('does not throw on malformed mounts: %s', (_n, mount, at) => {
+    const d = one(switchAt(100, 20), { walls: [wallTop], mounts: { sw: mount } as never });
+    expect(d.at).toEqual(at);
+    expect(d.normal).toEqual([0, 1]);
   });
 });

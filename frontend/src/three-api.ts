@@ -2,6 +2,9 @@
  * Types of the 3D house model. Metres throughout: x = plan x * scale, z = plan y * scale, y is up.
  * Types only, so the main bundle can share them without pulling in the 3D code.
  */
+import type { CategoryId } from './types.ts';
+import type { VisualStatus } from './visual-state.ts';
+
 export type V2 = [number, number];
 export type V3 = [number, number, number];
 
@@ -46,9 +49,31 @@ export interface ThreeRoom {
   partOf?: string;
 }
 
-/** Declared as far as the model needs it; the device fields arrive with the device placement. */
+export type DeviceShape = 'disc' | 'strip' | 'curtain' | 'badge' | 'pill';
+
+/** One drawn element of the level, placed in the house. */
 export interface ThreeDevice {
-  id: string;
+  elementId: string;
+  categoryId: CategoryId;
+  /** The room (the parent room, for a piece of one) the marker was drawn in; null outside every room. */
+  roomId: string | null;
+  shape: DeviceShape;
+  /**
+   * The centre; for a strip the middle of the run, for a curtain the middle of its face, halfway up
+   * the wall height.
+   */
+  at: V3;
+  /**
+   * A strip's path, or the two ends of a curtain on the floor line; a curtain hangs from there up
+   * to the model's `wallHeight`.
+   */
+  points?: V3[];
+  /** Unit vector out of the wall, towards the marker's side; only for a device mounted on a wall. */
+  normal?: V2;
+  /** The element's colour in the 2D plan. */
+  color: string;
+  /** What the 2D marker prints inside itself (a switch, a panel, an aircon, a sensor). */
+  badge?: { text: string; color: string };
 }
 
 export interface ThreeModel {
@@ -60,4 +85,22 @@ export interface ThreeModel {
   walls: WallPiece[];
   furniture: FurnitureBlock[];
   devices: ThreeDevice[];
+}
+
+/** What one device looks like right now; `color` is the 2D colour unless a light is on. */
+export interface DeviceState {
+  status: VisualStatus;
+  color: string;
+  /** 0 when off, unlinked or unavailable; a light's brightness (0.35 to 1) when on; 1 otherwise when on. */
+  level: number;
+  text?: string;
+  /** Cover position, 0 (closed) to 100 (open). */
+  position?: number;
+}
+
+export interface ThreeStates {
+  /** By element id. */
+  devices: Record<string, DeviceState>;
+  /** By room id (a room in pieces under its main id); only rooms with a light on. */
+  rooms: Record<string, { color: string; level: number }>;
 }

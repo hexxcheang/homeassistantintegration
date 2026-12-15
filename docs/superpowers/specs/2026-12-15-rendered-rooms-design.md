@@ -1,6 +1,6 @@
 # Rendered rooms in Maxsen Home: design
 
-Date: 15 Dec 2026. Status: draft for the owner's approval.
+Date: 15 Dec 2026. Status: for the owner's approval (read by a fresh reviewer; its five questions are answered in the text, marked as Claude's calls).
 
 This design follows `2026-12-15-rendered-rooms-direction.md` (the owner's decision and the trial). It spans two repositories: the planner (`hexxcheang/maxsen-planner`, private) and this one (`hexxcheang/homeassistantintegration`, public).
 
@@ -99,8 +99,9 @@ Picture size 1200 × 960, the website's. Encoding and the two brightness constan
 **In the planner.** The Home Assistant dialog of a project gains a section "Room pictures":
 
 - **Download for rendering:** the home file.
-- **Upload room pictures:** the zip from the tool. The planner stores the pack with the project and shows each room's check picture with an "Include" switch (on by default). Uploading again replaces the pack.
-- **Status:** none; rendered on a date; or "older than the plan" when any plan of that level has a newer revision than the pack was rendered from. An older pack is still sent, with a warning in the dialog.
+- **Upload room pictures:** the zip from the tool. The planner stores the pack with the project and shows each room's check picture with a "Use this picture" switch, **off until someone turns it on**, and a "Use all" button. Who turned it on, and when, is kept. Uploading again replaces the pack; a room whose pictures are unchanged keeps its switch, a room whose pictures changed goes back to off. *(Claude's call, after the reviewer's check: a wrong picture must not reach a customer because nobody looked.)*
+- **Out of date, per room.** When the planner makes the home file for rendering it writes, for each room, a fingerprint of everything that room's picture is drawn from: its outline, its walls and openings, the furniture in it, each device's id, kind and place, heights and walls from `mounts`, and the wall height. The tool copies the fingerprints into the pack. When the planner builds the home package it works the fingerprints out again: a room whose fingerprint differs is "Out of date: render again" and **is not sent**; the other rooms still are. *(Claude's call: plan revisions alone miss moved walls and furniture. Only the planner computes fingerprints, so there is one definition.)*
+- **Status** per level: none; all rooms current; or how many are out of date or not yet looked at.
 - The pack is saved with the project the way its other files are, so the team sees the same.
 
 **In the home package.** A level may carry `pictures`:
@@ -109,20 +110,20 @@ Picture size 1200 × 960, the website's. Encoding and the two brightness constan
 "pictures": {
   "version": 1,
   "renderedAt": "2026-12-20T03:10:00Z",
-  "planRevisions": { "<plan id>": 7 },          // what it was rendered from
   "size": [1200, 960],
   "encoding": { "kBase": 1, "kLayer": 2, "ambient": 0.6, "light": 2.2 },
   "rooms": {
     "<room id>": {
       "bases": [ { "open": 0, "imageId": "…" }, { "open": 50, "imageId": "…" }, { "open": 100, "imageId": "…" } ],
       "layers": [ { "elementId": "<light or aircon element>", "imageId": "…", "closedImageId": "…" } ],
-      "spots": { "<element id>": [0.52, 0.27] }
+      "spots": { "<element id>": [0.52, 0.27] },
+      "fingerprint": "…"                         // what it was rendered from; information only here
     }
   }
 }
 ```
 
-The picture files travel in the package's existing `images` map as `image/webp`. Only rooms switched to "Include" are in the package. A package without `pictures` is exactly today's package.
+The picture files travel in the package's existing `images` map as `image/webp`. Only rooms that are switched to "Use this picture" and are not out of date are in the package. A package without `pictures` is exactly today's package.
 
 **In Home Assistant.** The integration checks `pictures` the way it checks the rooms layer: a level whose `pictures` is malformed loses it, with a logged warning, and the home still opens. Picture files are stored and served like the plan backgrounds, and are kept or deleted with them on refresh. A refresh that changes pictures shows in the refresh preview as "Room pictures updated".
 
@@ -147,7 +148,7 @@ The picture files travel in the package's existing `images` map as `image/webp`.
 
 - The picture, with a tap point on each device. A tap point glows when its device is on. Touching one does what touching that device's marker does on the 2D plan; holding it opens its details, as on the plan.
 - Beside it, the room's devices as tiles (the tiles designed for the live 3D view's "entering a room"). Devices of the room that have no tap point (added to the plan after the render, or in another piece of the room) are listed under "Not in the picture".
-- A room with no picture shows its tiles only. In installer mode it also says why (no pictures yet; this room left out; pictures older than the plan).
+- A room with no picture shows its tiles only. In installer mode it also says why (no pictures yet; this room left out or not yet looked at; its picture is out of date).
 
 **How the picture follows the home.**
 
@@ -161,11 +162,13 @@ The picture files travel in the package's existing `images` map as `image/webp`.
 **Drawing it.** The pictures are added up on the graphics chip, the way the website's page does it: base × ambient + Σ (weight × tint × layer), then the same tone curve. The code is a port of the website's compositor into this repository's page bundle. *(Claude's call: the port is published here, since the page cannot work without it. The render tool stays private.)*
 
 - Any number of lights in a room must work. Layers whose devices are linked to the same entities may be combined into one before drawing.
-- One room's pictures are in memory at a time; they are freed on leaving the room.
+- One room's pictures are in memory at a time; they are freed on leaving the room. A room must fit in 64 MB of graphics memory (about 14 pictures at full size); the page scales pictures down or combines layers to stay inside it. *(Claude's call, until a real panel is measured.)*
 - Target on the wall panel: a fade stays smooth (30 frames a second or better), and a room opens within 1 second on the home network after its first visit.
 - If the screen cannot draw it (no WebGL 2, the chip fails, a picture fails to load): the room shows its tiles only, with no error for the customer; installer mode says why.
 
 **Linking stays on the 2D plan.** The room view is for using the home, not for linking devices.
+
+**The parked 3D switch.** The page already stores an "opening view" setting (2D or 3D), and has a "3D" option that is offered only where the live 3D view can draw, which is not built. Both stay as they are: stored, not shown. The room view is not "3D" and has no setting; it is there whenever a room has a picture.
 
 ### Part D. The Maxsen theme (Maxsen Home)
 
@@ -193,6 +196,9 @@ A clickable picture of the result is in the design canvas "Maxsen Home dashboard
 | Dressing (rug, plant, art) on by default | Trial rooms looked bare without it | A customer wonders about a plant they do not own; one switch turns it off |
 | Rooms are entered from a row of names, not by touching the floor | Avoids accidental entry | One more row on the page |
 | One light theme | Matches the website | A bright panel at night; the panel's own dimming covers it |
+| A picture is used only after someone switches it on | A wrong room must not reach a customer unseen | One more step for staff per home ("Use all" exists) |
+| A room whose plan changed is not sent until rendered again | Plan revisions miss moved walls and furniture | A changed room falls back to tiles until the next render |
+| The first check uses invented homes, not a real plan | Real plans need the clean drawing merged and cannot be committed | Real-plan surprises show later, at step 3 |
 
 ## Left to the builder
 
@@ -206,13 +212,14 @@ A clickable picture of the result is in the design canvas "Maxsen Home dashboard
 
 ## Build order and what each step shows
 
-1. **Part A** to the point of check pictures for the sample home and for one real plan. **The owner looks at these before anything else is built.**
+1. **Part A** to the point of check pictures for the sample home and for a second invented home made of the hard cases: an L-shaped living and dining room, a room with no window, a room with twelve downlights, a room in two pieces, a bathroom of 1.5 m². **The owner looks at these before anything else is built.** *(Claude's call: a real customer's plan needs the clean drawing merged and cannot be committed, so the gate uses invented homes. The owner can give a real home file at any time; its pictures stay out of the repositories.)*
 2. **Part B and C** in Home Assistant with a sample pack: the room view working in the preview app.
 3. **Part B** in the planner: upload, include switches, package. Needs the clean drawing merged.
 4. **Part D**: the theme.
 
 ## Still the owner's
 
+- **Two calls above that are really the owner's to make**, both taken here so the work can start: rendering runs on staff's own computer from a command (not on a server), and the page's code that adds the pictures up is published in this public repository. Approving this design approves both.
 - Merging the clean drawing (`claude/clean-drawing`) into the planner, which the pictures for real homes depend on.
 - Looking at the check pictures after step 1.
-- A wall panel to test speed on.
+- Which wall panel it is (model, and whether it runs the Home Assistant app or a kiosk browser), and one to test speed and memory on.

@@ -252,6 +252,12 @@ Everything here is for people changing the code; installers can skip it.
 - **Release**: the version is in `custom_components/maxsen/manifest.json` (`0.1.0`) and must match
   the GitHub release tag (`v0.1.0`). A person creates the tag after a test on real hardware.
 
+### Maxsen devices in Zigbee2MQTT
+
+The folder `device-kit/` is separate from the integration. It turns a Maxsen Zigbee device's list of
+Tuya datapoints into a tested file that teaches Zigbee2MQTT the device, so that its switches, sensors
+and screen labels appear in Home Assistant. Start with [device-kit/README.md](device-kit/README.md).
+
 ## See it on your Mac
 
 You can run the real panel on your Mac, without Home Assistant, to see what is changing. It runs

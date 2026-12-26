@@ -96,7 +96,7 @@ async function bundle(root, model) {
  *   built, and its open questions are an error
  * @returns {Promise<{written: string[], stale: string[], warnings: string[], skipped: string[]}>} `stale`
  *   and `skipped` hold one sentence per converter
- * @throws {Error} with one message for all devices that cannot be built
+ * @throws {Error} with one message for all devices that cannot be built, and `skipped` as above
  */
 export async function buildConverters({root = KIT_ROOT, check = false, model: only} = {}) {
   const nameProblem = only === undefined ? null : modelNameProblem(only);
@@ -134,7 +134,7 @@ export async function buildConverters({root = KIT_ROOT, check = false, model: on
       problems.push(error.message);
     }
   }
-  if (problems.length) throw new Error(problems.join('\n'));
+  if (problems.length) throw Object.assign(new Error(problems.join('\n')), {skipped});
 
   if (!check) {
     if (built.length) await mkdir(join(kit, 'converters'), {recursive: true});
@@ -166,8 +166,12 @@ async function main(args) {
   }
   const {check, model} = values;
   const root = values.root ? resolve(values.root) : KIT_ROOT;
-  const {written, stale, warnings, skipped} = await buildConverters({root, check, model});
-  for (const line of skipped) console.log(line);
+  const sayAll = (lines = []) => lines.forEach((line) => console.log(line));
+  const {written, stale, warnings, skipped} = await buildConverters({root, check, model}).catch((error) => {
+    sayAll(error.skipped);
+    throw error;
+  });
+  sayAll(skipped);
   for (const warning of warnings) console.warn(warning);
   for (const problem of stale) console.error(problem);
   if (stale.length) process.exitCode = 1;

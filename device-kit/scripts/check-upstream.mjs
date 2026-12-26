@@ -190,7 +190,7 @@ async function answerFor(found, zigbeeModel) {
 }
 
 const dropQuestions = (model) =>
-  `Delete "openQuestions" from datapoints/${model}.json: a reused device does not use the datapoints they are about.`;
+  `Delete "openQuestions" from datapoints/${model}.json: a reused device does not need them answered.`;
 
 /** What to change in the kit to reuse the upstream device. */
 function nextSteps({model, openQuestions = []}, {vendor, model: upstreamModel}) {

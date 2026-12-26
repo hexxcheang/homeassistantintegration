@@ -150,6 +150,16 @@ test('an invalid spec with open questions still stops the whole run', async () =
   assert.deepEqual(await converters(root), []);
 });
 
+test('a skipped device is named also when another one fails', async () => {
+  const root = await kit('example-meter', 'example-screen');
+  await editSpec(root, 'example-meter', ask('Is DP 1 a scene?'));
+  await editSpec(root, 'example-screen', (spec) => { spec.schema = 2; });
+  const {code, stdout, stderr} = await build(root);
+  assert.equal(code, 1);
+  assert.equal(stdout, 'Skipped example-meter: 1 open question in datapoints/example-meter.json.\n');
+  assert.match(stderr, /^The spec for example-screen has 1 problem:/);
+});
+
 test('--model builds one device, and lists its questions when it has any', async () => {
   const root = await kit('example-meter', 'example-screen');
   await editSpec(root, 'example-screen', ask('Is DP 1 a scene?', 'What is DP 2?'));

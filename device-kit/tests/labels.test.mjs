@@ -12,6 +12,9 @@ test('utf8-hex4 writes four hex digits per UTF-8 byte, and reads them back', () 
   const label = roomy('utf8-hex4');
   assert.equal(label.to('Hi'), '00480069');
   assert.equal(label.from('00480069'), 'Hi');
+  // The hex digits are in small letters.
+  assert.equal(label.to('ü'), '00c300bc');
+  assert.equal(label.from('00c300bc'), 'ü');
   assert.equal(label.from(label.to(TEXT)), TEXT);
 });
 

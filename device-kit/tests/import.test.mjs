@@ -45,7 +45,8 @@ const csv = (...rows) => [HEADER, ...rows, ''].join('\n');
 const scaleQuestion = (dp) => `${dp} has no scale in the export: is its value shifted by any decimal places?`;
 const LABEL_FIELDS =
   '"encoding" (utf8-hex4 | utf8 for a string DP, utf8-raw for a raw DP), "maxLength" (a whole number from 1), ' +
-  '"maxUnit" (bytes | chars)';
+  '"maxUnit" (bytes | chars). "label" is the text the screen shows for a gang\'s switch; "scene_label" is the text it ' +
+  "shows for that gang's scene button, on devices that have scene buttons";
 const labelQuestion = (maxlen) =>
   `DP 103 (name_1) looks like a screen label: if so set "role": "label" or "scene_label", "gang": 1, ${LABEL_FIELDS}.` +
   (maxlen ? ` The export says maxlen ${maxlen}.` : '');
@@ -203,6 +204,46 @@ test('writes a valid spec and a copy of the raw export', async () => {
   assert.deepEqual(questions, fourQuestions(255));
 });
 
+const NOT_ALL_DP = (zigbeeModel) =>
+  `The Zigbee model ${zigbeeModel} is not TS0601. This kit defines only devices whose every feature is a Tuya DP. ` +
+  'Check upstream with npm run check-upstream -- --model demo; if the device is not supported there, report it for ' +
+  'manual handling and do not build it.';
+
+test('a Zigbee model other than TS0601 is an open question, with or without a manufacturer name', async () => {
+  for (const manufacturers of [[], ['_TZ3000_abc']]) {
+    const root = await kitRoot();
+    const file = join(root, 'export.json');
+    await writeFile(file, model([1, 'child_lock']));
+    const {questions} = await importFile(file, {model: 'demo', zigbeeModel: 'TS011F', manufacturers, root});
+    const spec = JSON.parse(await readFile(join(root, 'datapoints', 'demo.json'), 'utf8'));
+    assert.deepEqual(spec.openQuestions, [NOT_ALL_DP('TS011F')]);
+    assert.equal(questions[0], NOT_ALL_DP('TS011F'));
+  }
+});
+
+test('the question about the Zigbee model stays, goes and comes back with the model itself', async () => {
+  const root = await kitRoot();
+  const file = join(root, 'export.json');
+  const specFile = join(root, 'datapoints', 'demo.json');
+  await writeFile(file, model([1, 'child_lock']));
+  const again = async (options = {}) => {
+    await importFile(file, {model: 'demo', root, force: true, ...options});
+    return JSON.parse(await readFile(specFile, 'utf8'));
+  };
+  const edit = (spec) => writeFile(specFile, JSON.stringify(spec));
+
+  assert.deepEqual((await again({zigbeeModel: 'TS011F'})).openQuestions, [NOT_ALL_DP('TS011F')]);
+  const {openQuestions, ...answered} = await again();
+  assert.deepEqual(openQuestions, [NOT_ALL_DP('TS011F')]);
+  await edit(answered);
+  assert.equal((await again()).openQuestions, undefined);
+  assert.deepEqual((await again({zigbeeModel: 'TS0001'})).openQuestions, [NOT_ALL_DP('TS0001')]);
+  const corrected = await again({zigbeeModel: 'TS0601'});
+  assert.equal(corrected.openQuestions, undefined);
+  await edit({...corrected, reuse: {vendor: 'Tuya', model: 'TS0001'}});
+  assert.equal((await again({zigbeeModel: 'TS0001'})).openQuestions, undefined);
+});
+
 test('an example- model is marked fictional', async () => {
   const root = await kitRoot();
   await importFile(fixture('template.csv'), {
@@ -297,10 +338,10 @@ test('asks about a DP that looks like an icon, and about several together', () =
   const end = 'icons are not supported yet.';
   assert.deepEqual(importExport(model([111, 'icon_1', 'raw'], [5, 'icon_name_1', 'string']), 'json').questions, [
     `DP 5 (icon_name_1) looks like a screen label: if so set "role": "label" or "scene_label", "gang": 1, ${LABEL_FIELDS}.`,
-    `DP 111 (icon_1) looks like an icon: set "role": "icon" to record it; ${end}`,
+    `DP 111 (icon_1) looks like an icon: set "role": "icon" to record it, with no "gang"; ${end}`,
   ]);
   assert.deepEqual(importExport(model([111, 'icon_1', 'raw'], [112, 'icon_2', 'raw']), 'json').questions, [
-    `DPs 111-112 (icon_1, icon_2) look like icons: set "role": "icon" on each to record them; ${end}`,
+    `DPs 111-112 (icon_1, icon_2) look like icons: set "role": "icon" on each to record them, with no "gang"; ${end}`,
   ]);
 });
 

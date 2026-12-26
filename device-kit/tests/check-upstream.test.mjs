@@ -176,7 +176,7 @@ test('--model gives no next steps when they are done, or when there is nothing u
   const asked = await kit({reuse: {vendor: 'Tuya', model: 'M8Pro'}, openQuestions: ['Is DP 1 the switch?']});
   assert.equal(
     (await run('--model', 'demo', '--root', asked)).stdout,
-    `${M8PRO}Delete "openQuestions" from datapoints/demo.json: a reused device does not use the datapoints they are about.\n`,
+    `${M8PRO}Delete "openQuestions" from datapoints/demo.json: a reused device does not need them answered.\n`,
   );
   const unknown = await kit({manufacturerNames: ['_TZE200_maxsenex1']});
   assert.deepEqual(await run('--model', 'demo', '--root', unknown), {code: 0, stdout: NOT_UPSTREAM, stderr: ''});

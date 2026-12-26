@@ -162,7 +162,7 @@ export function datapointProblems(datapoints) {
     }
 
     let roleTaken = false;
-    // Icons are only recorded, so there may be one for each gang.
+    // Icons are only recorded, so several DPs may have the role. None of them carries a gang.
     if (ROLES.includes(dp.role) && dp.role !== 'icon') {
       // A cover may take its target on one DP and report where it is on another.
       const side = dp.role === 'cover_position' && dp.access === 'ro' ? 'reports' : 'takes';

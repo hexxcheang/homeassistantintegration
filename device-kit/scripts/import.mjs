@@ -285,6 +285,22 @@ async function earlierExport(root, model, rawFile) {
 // The Zigbee model of a device whose every feature is a Tuya DP.
 const ASSUMED_MODEL = 'TS0601';
 
+const isZigbeeModelQuestion = (question) => /^The Zigbee model \S+ is not TS0601\. /.test(question);
+
+/**
+ * What to ask when the Zigbee model says the device is not an all-DP one, as a list. A few all-DP devices have
+ * another Zigbee model, so the spec is allowed. Once dealt with, the question returns only with a new Zigbee model.
+ */
+function zigbeeModelQuestions(model, zigbeeModel, old) {
+  if (zigbeeModel === ASSUMED_MODEL || old?.reuse) return [];
+  if (old?.zigbeeModel === zigbeeModel && !old.openQuestions?.some(isZigbeeModelQuestion)) return [];
+  return [
+    `The Zigbee model ${zigbeeModel} is not ${ASSUMED_MODEL}. This kit defines only devices whose every feature is a Tuya DP. ` +
+      `Check upstream with npm run check-upstream -- --model ${model}; if the device is not supported there, report it ` +
+      'for manual handling and do not build it.',
+  ];
+}
+
 function fingerprintQuestion(model, {zigbeeModel, manufacturerNames}, {assumed}) {
   return [
     `What are the zigbeeModel and manufacturerName of ${model}? Zigbee2MQTT shows both when the device joins.`,
@@ -335,15 +351,16 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
   }
   const {kept, askAgain} = stillOpen(old?.openQuestions ?? [], merged.unchanged, {notes, prevNotes: earlier.notes});
   const wanted = ({id}) => merged.asked.has(id) || askAgain.has(id);
+  const print = fingerprint(old, zigbeeModel, manufacturers);
   const openQuestions = [
     ...new Set([
-      ...kept,
+      ...zigbeeModelQuestions(model, print.zigbeeModel, old),
+      ...kept.filter((question) => !isZigbeeModelQuestion(question)),
       ...valueQuestions(gaps.filter(({dp}) => wanted(dp))),
       ...roleQuestions(merged.datapoints, maxlens, wanted),
     ]),
   ];
 
-  const print = fingerprint(old, zigbeeModel, manufacturers);
   // The fingerprint question is not saved: "fingerprintPlaceholder" already records it.
   const questions = [...openQuestions];
   if (print.fingerprintPlaceholder) {
@@ -434,7 +451,7 @@ async function main(args) {
   for (const outcome of outcomes) console.log(outcome);
   if (openQuestions.length) {
     console.log(
-      `The questions about the datapoints are saved in ${specFile} under "openQuestions". Delete each one once it ` +
+      `The questions about the datapoints and the Zigbee model are saved in ${specFile} under "openQuestions". Delete each one once it ` +
         'is answered, also when the answer is no: npm run build skips the model until then.',
     );
   }

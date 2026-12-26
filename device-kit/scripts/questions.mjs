@@ -6,7 +6,8 @@ export const ROLES_LINE = `The roles the kit knows: ${ROLES.join(', ')}.`;
 
 const LABEL_FIELDS =
   `"encoding" (${LABEL_ENCODINGS.slice(0, 2).join(' | ')} for a string DP, ${LABEL_ENCODINGS[2]} for a raw DP), ` +
-  '"maxLength" (a whole number from 1), "maxUnit" (bytes | chars)';
+  '"maxLength" (a whole number from 1), "maxUnit" (bytes | chars). "label" is the text the screen shows for a gang\'s ' +
+  'switch; "scene_label" is the text it shows for that gang\'s scene button, on devices that have scene buttons';
 const COVER_COMMANDS = ['open', 'stop', 'close'];
 const READINGS = {cur_power: 'power', cur_current: 'current', cur_voltage: 'voltage', add_ele: 'energy'};
 
@@ -111,8 +112,8 @@ const QUESTIONS = {
     return `${what}: if so set "role": "scene"${fields}.`;
   },
   icon: (entries) =>
-    `${looks(entries, 'an icon', 'icons')}: set "role": "icon"${each(entries)} to record ${many(entries) ? 'them' : 'it'}; ` +
-    'icons are not supported yet.',
+    `${looks(entries, 'an icon', 'icons')}: set "role": "icon"${each(entries)} to record ${many(entries) ? 'them' : 'it'}, ` +
+    'with no "gang"; icons are not supported yet.',
   backlight: (entries) =>
     `${looks(entries, 'the backlight', 'backlight settings')}: if so set "role": "backlight"` +
     `${many(entries) ? ' on one of them' : ''}.`,

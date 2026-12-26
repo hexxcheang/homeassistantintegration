@@ -43,3 +43,26 @@ test('a report of DP 103 decodes the label', async () => {
 test('a file that imports a repository path fails to load', async () => {
   await assert.rejects(loadConverter(fixture('imports-repo-file.mjs')), /Cannot find module|ERR_MODULE_NOT_FOUND/);
 });
+
+test('withDefinitions removes the definition again, also when its function throws', async () => {
+  const fingerprint = {modelID: 'TS0601', manufacturerName: '_TZE284_atuj3i0w'};
+  const model = async () => (await resolve(mockDevice(fingerprint))).model;
+  const defs = await loadConverter(fixture('upstream-m8pro.mjs'));
+
+  assert.equal(await withDefinitions(defs, model), 'harness-fixture');
+  assert.equal(await model(), 'M8Pro');
+
+  const fail = async () => {
+    assert.equal(await model(), 'harness-fixture');
+    throw new Error('stop here');
+  };
+  await assert.rejects(withDefinitions(defs, fail), /stop here/);
+  assert.equal(await model(), 'M8Pro');
+});
+
+test('resolve says which device no definition matches', async () => {
+  const unknown = mockDevice({modelID: 'TS0601', manufacturerName: '_TZE200_maxsenex_unknown'});
+  await assert.rejects(resolve(unknown), {
+    message: 'No definition matches TS0601 / _TZE200_maxsenex_unknown. Check the fingerprint in the converter.',
+  });
+});

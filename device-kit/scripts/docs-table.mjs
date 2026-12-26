@@ -114,7 +114,8 @@ async function tableFor(root, model) {
     });
   const {default: definition} = await import(pathToFileURL(join(root, 'converters', `${model}.mjs`)).href).catch(
     () => {
-      throw new Error(`Cannot load converters/${model}.mjs. Run npm run build first.`);
+      throw new Error(`Cannot load converters/${model}.mjs. Run npm run build first. ` +
+        "If the build has just run, run the device's test to see why.");
     },
   );
   const device = standInDevice(spec.zigbeeModel, spec.manufacturerNames[0]);

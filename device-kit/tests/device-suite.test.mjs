@@ -1,7 +1,9 @@
 // The checks of deviceSuite that guard the docs page and the entities, shown to fail when they should.
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {readFile} from 'node:fs/promises';
+import {cp, mkdtemp, readFile, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
@@ -107,4 +109,17 @@ test('npm run docs-table prints the table of a built device', async () => {
   assert.match(stdout, /^\| 2 \| percent_control \| value \| rw \| Cover \(`position`\) \|$/m);
   await assert.rejects(run('--model', 'nothing'), {code: 1, stderr: /npm run build/});
   await assert.rejects(run(), {code: 1, stderr: /--model/});
+
+  const root = await mkdtemp(join(tmpdir(), 'maxsen-table-'));
+  try {
+    await cp(new URL('../datapoints', import.meta.url), join(root, 'datapoints'), {recursive: true});
+    await assert.rejects(run('--model', 'example-curtain', '--root', root), {
+      code: 1,
+      stderr:
+        'Cannot load converters/example-curtain.mjs. Run npm run build first. ' +
+        "If the build has just run, run the device's test to see why.\n",
+    });
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
 });

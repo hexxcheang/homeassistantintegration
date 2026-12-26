@@ -5,7 +5,8 @@ import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import * as esbuild from 'esbuild';
-import {validateSpec} from '../src/lib/spec.mjs';
+import {modelNameProblem, validateSpec} from '../src/lib/spec.mjs';
+import {loadConverterText} from './load-converter.mjs';
 
 const KIT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const LIBRARY = 'zigbee-herdsman-converters';
@@ -37,16 +38,10 @@ async function readSpec(root, model) {
   if (spec.model !== model) {
     throw new Error(`${file} is for the model ${spec.model}. Name the spec, its source and its model alike.`);
   }
-  const {openQuestions = []} = spec;
-  if (openQuestions.length) {
-    const count = openQuestions.length === 1 ? '1 open question' : `${openQuestions.length} open questions`;
-    throw new Error(
-      `${model} has ${count} in ${file}. Answer each one, then delete it from openQuestions.\n` +
-        openQuestions.map((question) => `- ${question}`).join('\n'),
-    );
-  }
   return spec;
 }
+
+const countText = (questions) => (questions.length === 1 ? '1 open question' : `${questions.length} open questions`);
 
 async function bundle(root, model) {
   const source = `src/devices/${model}.mjs`;
@@ -87,27 +82,52 @@ async function bundle(root, model) {
         `A converter may import only ${LIBRARY} and node: built-ins. Remove that import from its source.`,
     );
   }
-  return outputFiles[0].text;
+  const {text} = outputFiles[0];
+  await loadConverterText(`${model}.mjs`, text).catch((error) => {
+    throw new Error(`converters/${model}.mjs would not load in Zigbee2MQTT: ${error.message}`);
+  });
+  return text;
 }
 
 /**
- * Builds every device, or with `check` only compares. Nothing is written unless every device builds.
- * @returns {Promise<{written: string[], stale: string[], warnings: string[]}>} `stale` holds one
- *   sentence per converter that is out of date
+ * Builds every device, or with `check` only compares. A device whose spec has open questions is skipped.
+ * Nothing is written unless every other device builds and loads.
+ * @param {{root?: string, check?: boolean, model?: string}} [options] with `model`, only that device is
+ *   built, and its open questions are an error
+ * @returns {Promise<{written: string[], stale: string[], warnings: string[], skipped: string[]}>} `stale`
+ *   and `skipped` hold one sentence per converter
  * @throws {Error} with one message for all devices that cannot be built
  */
-export async function buildConverters({root = KIT_ROOT, check = false} = {}) {
+export async function buildConverters({root = KIT_ROOT, check = false, model: only} = {}) {
+  const nameProblem = only === undefined ? null : modelNameProblem(only);
+  if (nameProblem) throw new Error(nameProblem);
   // esbuild reports real paths, and a temporary folder is often behind a link.
   const kit = await realpath(root);
   const models = await modulesIn(join(kit, 'src/devices'));
+  if (only !== undefined && !models.includes(only)) {
+    throw new Error(`There is no src/devices/${only}.mjs. Run npm run import for this device first.`);
+  }
   const built = [];
   const warnings = [];
+  const skipped = [];
   const problems = [];
-  for (const model of models) {
+  for (const model of only === undefined ? models : [only]) {
     try {
       const spec = await readSpec(kit, model);
+      const {openQuestions = []} = spec;
+      if (openQuestions.length) {
+        const where = `${countText(openQuestions)} in datapoints/${model}.json.`;
+        if (only === undefined) {
+          skipped.push(`Skipped ${model}: ${where}`);
+          continue;
+        }
+        throw new Error(
+          `${model} has ${where} Answer each one, then delete it from openQuestions.\n` +
+            openQuestions.map((question) => `- ${question}`).join('\n'),
+        );
+      }
       if (spec.fingerprintPlaceholder) {
-        warnings.push(`Warning: ${model} has a placeholder fingerprint and will not match a real device.`);
+        warnings.push(`Warning: ${model} has a placeholder fingerprint. Do not expect it to match the real device.`);
       }
       built.push({file: `converters/${model}.mjs`, text: await bundle(kit, model)});
     } catch (error) {
@@ -119,7 +139,7 @@ export async function buildConverters({root = KIT_ROOT, check = false} = {}) {
   if (!check) {
     if (built.length) await mkdir(join(kit, 'converters'), {recursive: true});
     for (const {file, text} of built) await writeFile(join(kit, file), text);
-    return {written: built.map(({file}) => file), stale: [], warnings};
+    return {written: built.map(({file}) => file), stale: [], warnings, skipped};
   }
 
   const stale = [];
@@ -127,31 +147,34 @@ export async function buildConverters({root = KIT_ROOT, check = false} = {}) {
     const current = await readFile(join(kit, file), 'utf8').catch(() => null);
     if (current !== text) stale.push(`${file} is out of date. Run npm run build.`);
   }
-  for (const model of await modulesIn(join(kit, 'converters'))) {
+  for (const model of only === undefined ? await modulesIn(join(kit, 'converters')) : []) {
     if (!models.includes(model)) {
       stale.push(`converters/${model}.mjs has no source in src/devices. Delete it, or restore its source.`);
     }
   }
-  return {written: [], stale, warnings};
+  return {written: [], stale, warnings, skipped};
 }
 
-const USAGE = 'Usage: npm run build -- [--check] [--root <kit folder>]';
+const USAGE = 'Usage: npm run build -- [--model <model>] [--check] [--root <kit folder>]';
 
 async function main(args) {
   let values;
   try {
-    ({values} = parseArgs({args, options: {check: {type: 'boolean'}, root: {type: 'string'}}}));
+    ({values} = parseArgs({args, options: {check: {type: 'boolean'}, model: {type: 'string'}, root: {type: 'string'}}}));
   } catch (error) {
     throw new Error(`${error.message}\n${USAGE}`);
   }
+  const {check, model} = values;
   const root = values.root ? resolve(values.root) : KIT_ROOT;
-  const {written, stale, warnings} = await buildConverters({root, check: values.check});
+  const {written, stale, warnings, skipped} = await buildConverters({root, check, model});
+  for (const line of skipped) console.log(line);
   for (const warning of warnings) console.warn(warning);
   for (const problem of stale) console.error(problem);
   if (stale.length) process.exitCode = 1;
-  else if (values.check) console.log('Every converter is up to date.');
-  else if (written.length === 0) console.log('There are no devices in src/devices to build.');
-  else console.log(written.map((file) => `Wrote ${file}`).join('\n'));
+  else if (check && model) console.log(`converters/${model}.mjs is up to date.`);
+  else if (check) console.log(`Every ${skipped.length ? 'other ' : ''}converter is up to date.`);
+  else if (written.length) console.log(written.map((file) => `Wrote ${file}`).join('\n'));
+  else if (!skipped.length) console.log('There are no devices in src/devices to build.');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

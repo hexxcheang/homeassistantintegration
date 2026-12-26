@@ -1,13 +1,10 @@
 // Loads a converter file and drives its definition the way Zigbee2MQTT 2.14.4 does
 // (externalJS.js, externalConverters.js, publish.js and receive.js in its dist/extension).
-import {copyFile, mkdtemp, rm, symlink} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {basename, join} from 'node:path';
-import {fileURLToPath, pathToFileURL} from 'node:url';
+import {readFile} from 'node:fs/promises';
+import {basename} from 'node:path';
 import * as zhc from 'zigbee-herdsman-converters';
 import {dataTypes} from 'zigbee-herdsman-converters/lib/tuya';
-
-const NODE_MODULES = fileURLToPath(new URL('../node_modules', import.meta.url));
+import {loadConverterText} from '../scripts/load-converter.mjs';
 
 // ZHC logs every lookup to the console by default; keep only what a developer should act on.
 const ignore = () => {};
@@ -30,20 +27,7 @@ const DATATYPE_IDS = {
 const DATATYPE_NAMES = Object.fromEntries(Object.entries(DATATYPE_IDS).map(([name, id]) => [id, name]));
 
 export async function loadConverter(file) {
-  const folder = await mkdtemp(join(tmpdir(), 'maxsen-converter-'));
-  try {
-    // Windows needs a junction to link a folder without administrator rights.
-    await symlink(NODE_MODULES, join(folder, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
-    const copy = join(folder, basename(file));
-    await copyFile(file, copy);
-    const {default: exported} = await import(pathToFileURL(copy).href);
-    if (!exported) {
-      throw new Error(`${basename(file)} has no default export. Export one definition or an array of definitions.`);
-    }
-    return Array.isArray(exported) ? exported : [exported];
-  } finally {
-    await rm(folder, {recursive: true, force: true});
-  }
+  return loadConverterText(basename(file), await readFile(file, 'utf8'));
 }
 
 let registrations = 0;

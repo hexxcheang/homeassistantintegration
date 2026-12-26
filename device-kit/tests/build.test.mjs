@@ -104,26 +104,94 @@ test('a placeholder fingerprint prints a warning', async () => {
   await editSpec(root, 'example-screen', (spec) => { spec.fingerprintPlaceholder = true; });
   const {code, stderr} = await build(root);
   assert.equal(code, 0);
-  assert.equal(stderr, 'Warning: example-screen has a placeholder fingerprint and will not match a real device.\n');
+  assert.equal(stderr, 'Warning: example-screen has a placeholder fingerprint. Do not expect it to match the real device.\n');
 });
 
-test('a spec with open questions is not built, and nothing is written for any model', async () => {
+const ask = (...questions) => (spec) => { spec.openQuestions = questions; };
+
+test('a device with open questions is skipped, and the others are built', async () => {
   const root = await kit('example-meter', 'example-screen');
-  await editSpec(root, 'example-screen', (spec) => { spec.openQuestions = ['Is DP 1 a scene?', 'What is DP 2?']; });
-  for (const args of [[], ['--check']]) {
-    const {code, stderr} = await build(root, ...args);
-    assert.equal(code, 1);
-    assert.equal(
-      stderr,
+  await editSpec(root, 'example-screen', ask('Is DP 1 a scene?', 'What is DP 2?'));
+  const skipped = 'Skipped example-screen: 2 open questions in datapoints/example-screen.json.\n';
+  assert.deepEqual(await build(root), {code: 0, stdout: `${skipped}Wrote converters/example-meter.mjs\n`, stderr: ''});
+  assert.deepEqual(await converters(root), ['example-meter.mjs']);
+  assert.deepEqual(await build(root, '--check'), {
+    code: 0, stdout: `${skipped}Every other converter is up to date.\n`, stderr: '',
+  });
+
+  await editSpec(root, 'example-screen', ask('Is DP 1 a scene?'));
+  assert.match((await build(root)).stdout, /^Skipped example-screen: 1 open question in /);
+  await editSpec(root, 'example-screen', ask());
+  assert.equal((await build(root)).stdout, 'Wrote converters/example-meter.mjs\nWrote converters/example-screen.mjs\n');
+});
+
+test('when every device is skipped, the build says only that', async () => {
+  const root = await kit('example-screen');
+  await editSpec(root, 'example-screen', ask('Is DP 1 a scene?'));
+  assert.deepEqual(await build(root), {
+    code: 0, stdout: 'Skipped example-screen: 1 open question in datapoints/example-screen.json.\n', stderr: '',
+  });
+});
+
+test('--check still finds another device out of date beside a skipped one', async () => {
+  const root = await kit('example-meter', 'example-screen');
+  await editSpec(root, 'example-screen', ask('Is DP 1 a scene?'));
+  const {code, stderr} = await build(root, '--check');
+  assert.equal(code, 1);
+  assert.equal(stderr, 'converters/example-meter.mjs is out of date. Run npm run build.\n');
+});
+
+test('an invalid spec with open questions still stops the whole run', async () => {
+  const root = await kit('example-meter', 'example-screen');
+  await editSpec(root, 'example-screen', (spec) => { spec.openQuestions = ['Is DP 1 a scene?']; spec.schema = 2; });
+  const {code, stderr} = await build(root);
+  assert.equal(code, 1);
+  assert.match(stderr, /^The spec for example-screen has 1 problem:/);
+  assert.deepEqual(await converters(root), []);
+});
+
+test('--model builds one device, and lists its questions when it has any', async () => {
+  const root = await kit('example-meter', 'example-screen');
+  await editSpec(root, 'example-screen', ask('Is DP 1 a scene?', 'What is DP 2?'));
+  assert.deepEqual(await build(root, '--model', 'example-meter'), {
+    code: 0, stdout: 'Wrote converters/example-meter.mjs\n', stderr: '',
+  });
+  assert.deepEqual(await build(root, '--model', 'example-meter', '--check'), {
+    code: 0, stdout: 'converters/example-meter.mjs is up to date.\n', stderr: '',
+  });
+  assert.deepEqual(await build(root, '--model', 'example-screen'), {
+    code: 1,
+    stdout: '',
+    stderr:
       'example-screen has 2 open questions in datapoints/example-screen.json. ' +
-        'Answer each one, then delete it from openQuestions.\n- Is DP 1 a scene?\n- What is DP 2?\n',
-    );
-    assert.deepEqual(await converters(root), []);
+      'Answer each one, then delete it from openQuestions.\n- Is DP 1 a scene?\n- What is DP 2?\n',
+  });
+  assert.deepEqual(await converters(root), ['example-meter.mjs']);
+  assert.match((await build(root, '--model', 'nothing')).stderr, /^There is no src\/devices\/nothing\.mjs\./);
+  assert.match((await build(root, '--model', '../x')).stderr, /model name '\.\.\/x'/);
+});
+
+test('a converter that does not load fails the build, and nothing is written', async () => {
+  const reuse = "import {brandedReuse} from '../lib/reuse.mjs';\n" +
+    "import spec from '../../datapoints/example-screen.json' with {type: 'json'};\nexport default await brandedReuse(spec);\n";
+  const file = (root) => join(root, 'src/devices/example-screen.mjs');
+  const cases = [
+    [(root) => writeFile(file(root), reuse), /example-screen has no "reuse" in its spec/],
+    [(root) => editSpec(root, 'example-screen', (spec) => { spec.reuse = {vendor: 'Tuya', model: 'M8Pro'}; }), /example-screen has "reuse" in its spec\. Use brandedReuse/],
+    [(root) => writeFile(file(root), source('example-screen').replace('export default ', '')), /has no default export/],
+  ];
+  for (const [spoil, reason] of cases) {
+    const root = await kit('example-meter', 'example-screen');
+    await spoil(root);
+    for (const args of [[], ['--check'], ['--model', 'example-screen']]) {
+      const {code, stderr} = await build(root, ...args);
+      assert.equal(code, 1);
+      assert.match(stderr, /^converters\/example-screen\.mjs would not load in Zigbee2MQTT: /);
+      assert.match(stderr, reason);
+      assert.doesNotMatch(stderr, /^\s+at |maxsen-converter-/m);
+      assert.deepEqual(await converters(root), []);
+    }
   }
-  await editSpec(root, 'example-screen', (spec) => { spec.openQuestions = ['Is DP 1 a scene?']; });
-  assert.match((await build(root)).stderr, /^example-screen has 1 open question in /);
-  await editSpec(root, 'example-screen', (spec) => { spec.openQuestions = []; });
-  assert.equal((await build(root)).code, 0);
 });
 
 test('an import of any other package fails the build, installed or not, and nothing is written', async () => {

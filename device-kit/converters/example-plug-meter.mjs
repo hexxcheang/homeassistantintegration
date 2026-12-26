@@ -166,6 +166,7 @@ var ROLES = [
 ];
 var LABEL_ENCODINGS = ["utf8-hex4", "utf8", "utf8-raw"];
 var TIME_SYNCS = ["1970", "2000", "off"];
+var COMPARED_FIELDS = ["id", "code", "type", "access", "min", "max", "scale", "step", "unit", "values"];
 var MAX_UNITS = ["bytes", "chars"];
 var LABEL_ROLES = ["label", "scene_label"];
 var GANG_REQUIRED = ["label", "scene_label", "scene"];
@@ -237,6 +238,18 @@ function propertyOf(dp) {
   const name = propertyName(dp);
   return name === null || dp.gang === void 0 || dp.role === "scene" ? name : `${name}_l${dp.gang}`;
 }
+function differenceProblems(differences) {
+  if (differences === void 0) return [];
+  if (!isObject(differences) || Object.keys(differences).length === 0) {
+    return ['has a "differsFromExport" that is not {"<field>": "<reason>"}. Correct it, or remove it.'];
+  }
+  return Object.entries(differences).flatMap(([field, reason]) => {
+    if (!COMPARED_FIELDS.includes(field)) {
+      return [`has "differsFromExport" for '${field}'; use one of ${COMPARED_FIELDS.join(", ")}.`];
+    }
+    return isText(reason) ? [] : [`has "differsFromExport" without a reason for ${field}. Say in a sentence why it differs.`];
+  });
+}
 function datapointProblems(datapoints) {
   if (!Array.isArray(datapoints) || datapoints.length === 0) {
     return ["There are no datapoints. List at least one."];
@@ -282,6 +295,7 @@ function datapointProblems(datapoints) {
         say("is an enum and needs values, a list of different names in Tuya number order.");
       }
     }
+    differenceProblems(dp.differsFromExport).forEach(say);
     const hasRole = dp.role !== void 0;
     if (hasRole && !ROLES.includes(dp.role)) say(`has role '${dp.role}'; use one of ${ROLES.join(", ")}, or none.`);
     if (dp.gang !== void 0 && !isCount(dp.gang)) say(`has gang '${dp.gang}'; use a whole number from 1.`);

@@ -315,3 +315,27 @@ test('a step the export adds or changes is taken and printed', async () => {
   assert.deepEqual((await kit.again([dp(1, 'temp', value({step: 5}))])).changes, ['DP 1 (temp): step none → 5.']);
   assert.equal((await kit.spec()).datapoints[0].step, 5);
 });
+
+test('a declared difference stays while the export says the same, and goes when the export changes', async () => {
+  const list = (more) => [dp(1, 'temp', value({step: 5, ...more})), dp(2, 'mode', {type: 'enum', range: ['a', 'b']}), dp(3, 'raw_id')];
+  const kit = await imported(list());
+  await kit.edit((spec, byId) => {
+    delete spec.openQuestions;
+    Object.assign(byId[1], {max: 90, access: 'ro', property: 'room', differsFromExport: {max: 'it stops there', access: 'it only reports', step: 'none'}});
+    delete byId[1].step;
+    Object.assign(byId[2], {type: 'bool', property: 'way', differsFromExport: {type: 'it is an on/off switch'}});
+    delete byId[2].values;
+    byId[2].differsFromExport.values = 'it is an on/off switch';
+    Object.assign(byId[3], {id: 30, property: 'thing', differsFromExport: {id: 'the DP list says 30'}});
+  });
+  const before = await kit.spec();
+  assert.deepEqual((await kit.again(list())).changes, ['No DP was added, removed or changed.']);
+  assert.deepEqual(await kit.spec(), before);
+
+  const {changes} = await kit.again(list({max: 200}));
+  assert.deepEqual(changes, ['DP 1 (temp): max 100 → 200.']);
+  const [temp, ...others] = (await kit.spec()).datapoints;
+  assert.deepEqual([temp.max, temp.access, temp.step, temp.property], [200, 'ro', undefined, 'room']);
+  assert.deepEqual(temp.differsFromExport, {access: 'it only reports', step: 'none'});
+  assert.deepEqual(others, before.datapoints.slice(1));
+});

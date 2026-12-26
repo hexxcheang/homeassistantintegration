@@ -123,7 +123,10 @@ const QUESTIONS = {
   },
   cover_control(entries) {
     const exact = entries.every(({dp}) => COVER_COMMANDS.every((command) => dp.values.includes(command)));
-    const rename = exact ? '' : ' and write those three "values" in small letters';
+    const rename = exact
+      ? ''
+      : ', write those three "values" in small letters, and add "differsFromExport": ' +
+        '{"values": "in small letters, as the kit needs them"}';
     return `${looks(entries, 'the open, stop and close of a cover', 'cover controls')}: if so set "role": "cover_control"${rename}.`;
   },
   cover_position: (entries) =>

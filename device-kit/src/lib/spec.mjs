@@ -10,6 +10,9 @@ export const LABEL_ENCODINGS = ['utf8-hex4', 'utf8', 'utf8-raw'];
 // The year the seconds count from in the answer to a device that asks for the time, or no answer.
 export const TIME_SYNCS = ['1970', '2000', 'off'];
 
+/** What a DP's "differsFromExport" may name: the fields that an export gives. */
+export const COMPARED_FIELDS = ['id', 'code', 'type', 'access', 'min', 'max', 'scale', 'step', 'unit', 'values'];
+
 const MAX_UNITS = ['bytes', 'chars'];
 const LABEL_ROLES = ['label', 'scene_label'];
 const GANG_REQUIRED = ['label', 'scene_label', 'scene'];
@@ -85,6 +88,20 @@ export function propertyOf(dp) {
   return name === null || dp.gang === undefined || dp.role === 'scene' ? name : `${name}_l${dp.gang}`;
 }
 
+/** The problems of a DP's "differsFromExport", worded to follow the DP's name. */
+function differenceProblems(differences) {
+  if (differences === undefined) return [];
+  if (!isObject(differences) || Object.keys(differences).length === 0) {
+    return ['has a "differsFromExport" that is not {"<field>": "<reason>"}. Correct it, or remove it.'];
+  }
+  return Object.entries(differences).flatMap(([field, reason]) => {
+    if (!COMPARED_FIELDS.includes(field)) {
+      return [`has "differsFromExport" for '${field}'; use one of ${COMPARED_FIELDS.join(', ')}.`];
+    }
+    return isText(reason) ? [] : [`has "differsFromExport" without a reason for ${field}. Say in a sentence why it differs.`];
+  });
+}
+
 /** The problems within the datapoint list itself. */
 export function datapointProblems(datapoints) {
   if (!Array.isArray(datapoints) || datapoints.length === 0) {
@@ -137,6 +154,8 @@ export function datapointProblems(datapoints) {
         say('is an enum and needs values, a list of different names in Tuya number order.');
       }
     }
+
+    differenceProblems(dp.differsFromExport).forEach(say);
 
     const hasRole = dp.role !== undefined;
     if (hasRole && !ROLES.includes(dp.role)) say(`has role '${dp.role}'; use one of ${ROLES.join(', ')}, or none.`);

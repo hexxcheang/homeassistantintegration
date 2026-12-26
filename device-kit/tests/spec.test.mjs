@@ -95,6 +95,13 @@ const faults = [
   ['a scale that is not a whole number', (s, d) => (d[2].scale = 0.1), 'DP 19 is a value and needs scale'],
   ['a step of zero', (s, d) => (d[2].step = 0), "DP 19 has step '0'; use a whole number from 1, or remove it."],
   ['a step that is not a whole number', (s, d) => (d[2].step = 0.5), "DP 19 has step '0.5'"],
+  ['a difference without a reason', (s, d) => (d[2].differsFromExport = {max: ' '}),
+    'DP 19 has "differsFromExport" without a reason for max. Say in a sentence why it differs.'],
+  ['a difference in a field that is not compared', (s, d) => (d[2].differsFromExport = {name: 'nicer'}),
+    `DP 19 has "differsFromExport" for 'name'; use one of id, code, type, access, min, max, scale, step, unit, values.`],
+  ['an empty list of differences', (s, d) => (d[2].differsFromExport = {}),
+    'DP 19 has a "differsFromExport" that is not {"<field>": "<reason>"}. Correct it, or remove it.'],
+  ['differences that are no object', (s, d) => (d[2].differsFromExport = 'max'), 'that is not {"<field>": "<reason>"}'],
   ['an enum without values', (s, d) => delete d[3].values, 'DP 37 is an enum and needs values'],
   ['a model name with a space', (s) => (s.model = 'example sw4'), "model name 'example sw4'"],
   ['a fictional spec with a real-looking name', (s) => (s.manufacturerNames = ['_TZE200_abcd1234']),
@@ -118,6 +125,12 @@ for (const [title, change, text] of faults) {
 
 test('timeSync is one of three words, or absent', () => {
   for (const timeSync of ['1970', '2000', 'off']) assert.equal(validateSpec({...example(), timeSync}).timeSync, timeSync);
+});
+
+test('a DP may say why it differs from its export', () => {
+  const spec = example();
+  spec.datapoints[2].differsFromExport = {max: 'the meter stops at 5000 W', unit: 'the export has a typing error'};
+  assert.equal(validateSpec(spec), spec);
 });
 
 test('several DPs may be icons, one for each gang', () => {

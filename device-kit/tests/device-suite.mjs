@@ -5,7 +5,9 @@ import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {findUpstream, isChosen, upstreamChoices} from '../scripts/check-upstream.mjs';
+import {exportDifferences} from '../scripts/compare.mjs';
 import {docsSection, entityFor} from '../scripts/docs-table.mjs';
+import {keptExport} from '../scripts/import.mjs';
 import {exposedProperties, exposesOf} from '../src/lib/reuse.mjs';
 import {propertyOf} from '../src/lib/spec.mjs';
 import {frame, loadConverter, mockDevice, report, resolve, set, withDefinitions} from './harness.mjs';
@@ -48,6 +50,65 @@ function sampleReport(dp) {
   }
 }
 
+/** The text under a second-level heading of a page, or undefined when it has no such heading. */
+const sectionOf = (page, heading) => page.split(new RegExp(`^## ${heading}\\r?$`, 'm'))[1]?.split(/^## /m)[0];
+
+/** The spec says what its raw export says, but for the differences that it gives a reason for. */
+export function assertMatchesExport({model, datapoints}, raw) {
+  assert.ok(
+    raw,
+    `There is no raw export of ${model}. Add it as datapoints/raw/${model}.json or .csv; for a spec written by hand, ` +
+      "fill in a copy of templates/datapoints.csv from the product's DP list.",
+  );
+  const problems = exportDifferences(datapoints, raw);
+  assert.ok(
+    problems.length === 0,
+    `${model}: the spec does not agree with its raw export:\n${problems.map((problem) => `- ${problem}`).join('\n')}\n` +
+      'Correct the spec. Only where it differs on purpose, add the reason to that DP, such as ' +
+      '"differsFromExport": {"max": "the device takes no more than 90"}.',
+  );
+}
+
+const FICTIONAL_LINE = '**Fictional example: not a real Maxsen product.**';
+
+/** Nothing of the template is left on the page, and only an example calls itself one. */
+export function assertFilledIn(page, {model, fictional}) {
+  if (fictional) {
+    assert.ok(page.split(/\r?\n/)[0] === FICTIONAL_LINE, `${model}: the page must begin with "${FICTIONAL_LINE}"`);
+  } else {
+    assert.ok(
+      !/^\W*Fictional example\b/m.test(page),
+      `${model}: this is a real device. Delete the line "Fictional example" from the page.`,
+    );
+  }
+  // A placeholder may run over several lines. An address in <...> is an ordinary link.
+  const [left] = page.match(/<!--|-->|<(?!https?:)[^\s<>][^<>]*>/) ?? [];
+  assert.ok(!left, `${model}: the page still has the template's ${left}. Fill it in, or delete it.`);
+}
+
+export const CLOSING_SENTENCE = 'Only a person who has done every line may change Status to verified.';
+
+/** The checklist is all that stands between "unverified" and "verified". */
+export function assertChecklist(page, {model}) {
+  const section = sectionOf(page, 'Hardware checklist');
+  assert.ok(section !== undefined, `${model}: the page needs a section "## Hardware checklist", as the template has.`);
+  // Also "[]" and "[-]", which a person may write for a box.
+  const boxes = section.split(/\r?\n/).filter((line) => /^\s*[-*+]\s+\[.?\](?!\()/.test(line));
+  assert.ok(
+    boxes.some((line) => /\[[ xX]\] \S/.test(line)),
+    `${model}: the hardware checklist needs at least one line that starts with "- [ ]" and says what to check.`,
+  );
+  assert.ok(
+    section.trimEnd().endsWith(CLOSING_SENTENCE),
+    `${model}: the hardware checklist must end with the sentence "${CLOSING_SENTENCE}"`,
+  );
+  const open = boxes.filter((line) => !/\[[xX]\]/.test(line));
+  assert.ok(
+    open.length === 0 || !/^Status: verified\r?$/m.test(page),
+    `${model}: the page says "Status: verified", but these boxes are not ticked:\n${open.join('\n')}`,
+  );
+}
+
 /** A person writes "verified" after the hardware checklist; an example has no hardware to check. */
 export function assertStatus(page, spec) {
   const lines = page.match(/^Status:.*$/gm) ?? [];
@@ -73,7 +134,7 @@ export function assertExposed(spec, exposes) {
 /** The page has exactly what `npm run docs-table` prints: the DP table, or what a reuse model inherits. */
 export function assertTable(page, spec, exposes) {
   const {heading, lines} = docsSection(spec, exposes);
-  const section = page.split(new RegExp(`^## ${heading}\\r?$`, 'm'))[1]?.split(/^## /m)[0] ?? '';
+  const section = sectionOf(page, heading) ?? '';
   const isGenerated = (line) => line.startsWith('|') || line.startsWith('Upstream device:');
   const found = section.split('\n').map((line) => line.trim()).filter(isGenerated);
   assert.deepEqual(
@@ -172,12 +233,19 @@ export function deviceSuite(model, extra) {
     });
   }
 
-  test(`${model}: the docs page has a status, the generated table and what is not supported`, async () => {
+  if (!spec.reuse) {
+    test(`${model}: the spec agrees with the raw export`, async () => {
+      assertMatchesExport(spec, await keptExport(fileURLToPath(kitFile('')), model));
+    });
+  }
+
+  test(`${model}: the docs page is filled in, with its status, table and checklist`, async () => {
     const page = await readFile(kitFile(`docs/devices/${model}.md`), 'utf8');
+    assertFilledIn(page, spec);
     assertStatus(page, spec);
+    assertChecklist(page, spec);
     const {definition, device} = await open();
     assertTable(page, spec, exposesOf(definition, device));
-    if (spec.fictional) assert.equal(page.split('\n')[0], '**Fictional example: not a real Maxsen product.**');
     if (spec.fingerprintPlaceholder) {
       assert.match(page, /^Placeholder\. /m, 'under "## Fingerprint", start a line with "Placeholder.", as the template does');
     }

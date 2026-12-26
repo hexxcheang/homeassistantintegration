@@ -222,7 +222,7 @@ async function readText(file) {
 }
 
 /** An export as checked datapoints in id order, with what it leaves open. */
-function readExport(text, kind) {
+export function readExport(text, kind) {
   const source = text.replace(/^\uFEFF/, '');
   const {rows, problems, ...open} = kind === 'csv' ? fromCsv(source) : fromJson(source);
   const all = [...problems, ...datapointProblems(rows)];
@@ -284,6 +284,19 @@ async function rawCopies(root, model) {
     if (found) copies.push({file, kind, time: found.mtimeMs});
   }
   return copies.sort((a, b) => b.time - a.time);
+}
+
+/**
+ * The raw export the kit keeps of a model, as `readExport` gives it, or null when there is none.
+ * @throws {Error} when there are two, or the one there cannot be read
+ */
+export async function keptExport(root, model) {
+  const copies = await rawCopies(root, model);
+  if (copies.length > 1) {
+    throw new Error(`There are two raw exports of ${model} in datapoints/raw. Delete the one that the spec was not made from.`);
+  }
+  const [copy] = copies;
+  return copy ? readExport(await readText(copy.file), copy.kind) : null;
 }
 
 /**

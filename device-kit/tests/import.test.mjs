@@ -323,8 +323,8 @@ const PATTERNS = [
   ['a cover control', [[1, 'control', 'enum', {range: ['open', 'stop', 'close']}]],
     'DP 1 (control) looks like the open, stop and close of a cover: if so set "role": "cover_control".'],
   ['a cover control in capitals', [[1, 'control', 'enum', {range: ['OPEN', 'STOP', 'CLOSE']}]],
-    'DP 1 (control) looks like the open, stop and close of a cover: if so set "role": "cover_control" ' +
-    'and write those three "values" in small letters.'],
+    'DP 1 (control) looks like the open, stop and close of a cover: if so set "role": "cover_control", write those three ' +
+    '"values" in small letters, and add "differsFromExport": {"values": "in small letters, as the kit needs them"}.'],
   ['a cover target', [[2, 'percent_control', 'value']],
     'DP 2 (percent_control) looks like a cover position: if so set "role": "cover_position".'],
   ['a raw label without a number', [[9, 'devname', 'raw']],

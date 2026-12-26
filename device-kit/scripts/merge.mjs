@@ -42,7 +42,7 @@ function carryOver(old, next, prev, left) {
   return dp;
 }
 
-const shown = (value) => (Array.isArray(value) ? `[${value.join(', ')}]` : (value ?? 'none'));
+export const shown = (value) => (Array.isArray(value) ? `[${value.join(', ')}]` : (value ?? 'none'));
 
 /** What the newer export says differently about a DP's range or values, as "max 100 → 200". */
 function rangeChanges(old, next, prev, left) {
@@ -50,6 +50,21 @@ function rangeChanges(old, next, prev, left) {
   return RANGE_FIELDS.filter((field) => !left.has(field) && !same(before[field], next[field])).map(
     (field) => `${field} ${shown(before[field])} → ${shown(next[field])}`,
   );
+}
+
+/**
+ * The newer export's DP with the differences that the spec declares put back. A declared difference stands while the
+ * export still says what it said; what the export changed is taken from it, and the declaration goes.
+ */
+function withDeclared(old, next, prev) {
+  const standing = Object.entries(old.differsFromExport ?? {}).filter(([field]) => prev && same(prev[field], next[field]));
+  if (!standing.length) return next;
+  const dp = {...next, differsFromExport: Object.fromEntries(standing)};
+  for (const [field] of standing) {
+    if (old[field] === undefined) delete dp[field];
+    else dp[field] = old[field];
+  }
+  return dp;
 }
 
 const listed = (dps) => dps.map(({id, code}) => `${id} (${code})`).join(', ');
@@ -64,27 +79,31 @@ const listed = (dps) => dps.map(({id, code}) => `${id} (${code})`).join(', ');
  */
 export function mergeDatapoints(old, next, prev, gaps) {
   const byId = (dps) => new Map(dps.map((dp) => [dp.id, dp]));
-  const [before, earlier] = [byId(old), byId(prev)];
+  const earlier = byId(prev);
+  // The number a DP of the spec has in the exports, where the spec declares another one.
+  const exportId = (dp) => (dp.differsFromExport?.id && prev.find(({code}) => code === dp.code)?.id) || dp.id;
+  const before = new Map(old.map((dp) => [exportId(dp), dp]));
   const added = [];
   const changed = [];
   const ranges = [];
-  const datapoints = next.map((dp) => {
-    const mine = before.get(dp.id);
+  const datapoints = next.map((given) => {
+    const mine = before.get(given.id);
     if (!mine) {
-      added.push(dp);
-      return dp;
+      added.push(given);
+      return given;
     }
+    const dp = withDeclared(mine, given, earlier.get(given.id));
     if (mine.code !== dp.code || mine.type !== dp.type) {
-      changed.push(dp);
-      return dp;
+      changed.push(given);
+      return given;
     }
-    const left = new Set(gaps.filter((gap) => gap.dp.id === dp.id).map(({missing}) => missing));
-    const differences = rangeChanges(mine, dp, earlier.get(dp.id), left);
+    const left = new Set(gaps.filter((gap) => gap.dp.id === given.id).map(({missing}) => missing));
+    const differences = rangeChanges(mine, given, earlier.get(given.id), left);
     if (differences.length) ranges.push(`DP ${dp.id} (${dp.code}): ${differences.join(', ')}.`);
-    return carryOver(mine, dp, earlier.get(dp.id), left);
+    return carryOver(mine, dp, earlier.get(given.id), left);
   });
   const kept = byId(next);
-  const removed = old.filter(({id}) => !kept.has(id));
+  const removed = old.filter((dp) => !kept.has(exportId(dp)));
 
   const changes = [
     added.length && `DPs added: ${listed(added)}.`,

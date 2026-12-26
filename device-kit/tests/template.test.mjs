@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
-import {assertStatus} from './device-suite.mjs';
+import {assertStatus, CLOSING_SENTENCE} from './device-suite.mjs';
 
 const template = await readFile(new URL('../docs/devices/_template.md', import.meta.url), 'utf8');
 /** What a reader sees: the page without its comments. */
@@ -44,5 +44,5 @@ test('the template says what a placeholder fingerprint assumes, and what to do a
 });
 
 test('the template ends with the closing sentence of the checklist', () => {
-  assert.ok(visible.endsWith('\nOnly a person who has done every line may change Status to verified.\n'));
+  assert.ok(visible.endsWith(`\n${CLOSING_SENTENCE}\n`));
 });

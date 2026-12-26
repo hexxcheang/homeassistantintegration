@@ -533,7 +533,7 @@ function validateSpec(spec) {
     if (names.includes(PLACEHOLDER_MANUFACTURER) && spec.fingerprintPlaceholder !== true) {
       problems.push(`${PLACEHOLDER_MANUFACTURER} is not a real name. Set "fingerprintPlaceholder" to true.`);
     }
-    const mustLookFictional = spec.fictional === true;
+    const mustLookFictional = spec.fictional === true && spec.reuse === void 0;
     if (mustLookFictional && !names.every((name) => name.startsWith(FICTIONAL_PREFIX))) {
       problems.push(`This spec is fictional, so every manufacturer name must start with ${FICTIONAL_PREFIX}.`);
     }
@@ -542,7 +542,11 @@ function validateSpec(spec) {
   if (!Array.isArray(openQuestions) || !openQuestions.every(isText)) {
     problems.push('Set "openQuestions" to a list of questions, or remove it.');
   }
-  problems.push(...datapointProblems(spec.datapoints));
+  const { reuse } = spec;
+  if (reuse !== void 0 && !(isObject(reuse) && isText(reuse.vendor) && isText(reuse.model))) {
+    problems.push('Set "reuse" to {"vendor": \u2026, "model": \u2026}, the names npm run check-upstream gives, or remove it.');
+  }
+  if (reuse === void 0 || spec.datapoints !== void 0) problems.push(...datapointProblems(spec.datapoints));
   if (problems.length) {
     throw new SpecError(problems, modelProblem ? "The spec" : `The spec for ${spec.model}`);
   }
@@ -698,6 +702,11 @@ function gangEndpoints(datapoints) {
 }
 function defineTuyaDevice(spec, options = {}) {
   validateSpec(spec);
+  if (spec.reuse) {
+    throw new Error(
+      `${spec.model} has "reuse" in its spec. Use brandedReuse from src/lib/reuse.mjs in src/devices/${spec.model}.mjs.`
+    );
+  }
   const { exposes: exposes3, rows } = describeDatapoints(spec.datapoints);
   const endpoints = gangEndpoints(spec.datapoints);
   return {

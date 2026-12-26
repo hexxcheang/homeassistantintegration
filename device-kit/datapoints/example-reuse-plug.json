@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "model": "example-reuse-plug",
+  "name": "Example rebranded metering plug",
+  "fictional": true,
+  "tuyaProductId": null,
+  "zigbeeModel": "TS011F",
+  "manufacturerNames": [
+    "_TZ3008_xvfd3nkp"
+  ],
+  "fingerprintPlaceholder": false,
+  "reuse": {
+    "vendor": "EIGHTREE",
+    "model": "EIGHTREE Socket"
+  }
+}

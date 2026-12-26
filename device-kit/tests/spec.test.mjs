@@ -109,6 +109,29 @@ for (const [title, change, text] of faults) {
   test(`refuses ${title}`, () => assertProblem(change, text));
 }
 
+const reuseExample = () => ({
+  ...example(),
+  datapoints: undefined,
+  zigbeeModel: 'TS011F',
+  manufacturerNames: ['_TZ3000_abcd1234'],
+  reuse: {vendor: 'Tuya', model: 'TS011F_plug_1'},
+});
+
+test('a spec with reuse needs no datapoints and may carry the upstream name, though fictional', () => {
+  const spec = reuseExample();
+  assert.equal(validateSpec(spec), spec);
+});
+
+test('datapoints left in a spec with reuse are still checked', () => {
+  assert.throws(() => validateSpec({...reuseExample(), datapoints: []}), /There are no datapoints/);
+});
+
+test('reuse must name a vendor and a model', () => {
+  for (const reuse of [null, true, 'Tuya', {}, {vendor: 'Tuya'}, {vendor: 'Tuya', model: ' '}]) {
+    assert.throws(() => validateSpec({...reuseExample(), reuse}), /Set "reuse" to \{"vendor": …, "model": …\}/);
+  }
+});
+
 test('reports every fault at once', () => {
   const problems = problemsOf((s, d) => {
     s.model = 'example sw4';

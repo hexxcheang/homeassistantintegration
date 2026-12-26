@@ -16,9 +16,15 @@ function gangEndpoints(datapoints) {
  *   what the spec cannot say. Exposes, extends and datapoints are added to the spec's own; where both
  *   describe one DP, the spec's row wins. The description is the spec's name unless given here.
  * @throws {import('./spec.mjs').SpecError} listing every problem found
+ * @throws {Error} for a spec with "reuse"
  */
 export function defineTuyaDevice(spec, options = {}) {
   validateSpec(spec);
+  if (spec.reuse) {
+    throw new Error(
+      `${spec.model} has "reuse" in its spec. Use brandedReuse from src/lib/reuse.mjs in src/devices/${spec.model}.mjs.`,
+    );
+  }
   const {exposes, rows} = describeDatapoints(spec.datapoints);
 
   const endpoints = gangEndpoints(spec.datapoints);

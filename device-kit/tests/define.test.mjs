@@ -269,3 +269,10 @@ test('an enum index the spec does not list costs no other state', async () => {
   assert.deepEqual(await screen.report(frame.bool(24, true), frame.enum(18, 9)), {state_l1: 'ON'});
   assert.deepEqual(await cover.report(frame.enum(1, 9), frame.value(2, 75)), {position: 75, state: 'OPEN'});
 });
+
+test('a spec with reuse is refused, naming the helper that takes it', async () => {
+  const spec = {...(await readSpec('example-meter')), reuse: {vendor: 'Tuya', model: 'M8Pro'}};
+  assert.throws(() => defineTuyaDevice(spec), {
+    message: 'example-meter has "reuse" in its spec. Use brandedReuse from src/lib/reuse.mjs in src/devices/example-meter.mjs.',
+  });
+});

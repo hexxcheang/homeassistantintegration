@@ -4,7 +4,9 @@ import {readFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {docsTable, entityFor} from '../scripts/docs-table.mjs';
+import {findUpstream} from '../scripts/check-upstream.mjs';
+import {docsSection, entityFor} from '../scripts/docs-table.mjs';
+import {exposedProperties, exposesOf} from '../src/lib/reuse.mjs';
 import {propertyOf} from '../src/lib/spec.mjs';
 import {frame, loadConverter, mockDevice, report, resolve, set, withDefinitions} from './harness.mjs';
 
@@ -63,16 +65,24 @@ export function assertExposed(spec, exposes) {
   }
 }
 
-/** The page's DP table is exactly what `npm run docs-table` prints. */
+/** The page has exactly what `npm run docs-table` prints: the DP table, or what a reuse model inherits. */
 export function assertTable(page, spec, exposes) {
-  const section = page.split(/^## Datapoints\r?$/m)[1]?.split(/^## /m)[0] ?? '';
-  const found = section.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('|'));
+  const {heading, lines} = docsSection(spec, exposes);
+  const section = page.split(new RegExp(`^## ${heading}\\r?$`, 'm'))[1]?.split(/^## /m)[0] ?? '';
+  const isGenerated = (line) => line.startsWith('|') || line.startsWith('Upstream device:');
+  const found = section.split('\n').map((line) => line.trim()).filter(isGenerated);
   assert.deepEqual(
     found,
-    docsTable(spec, exposes),
-    `${spec.model}: replace the table under "## Datapoints" with the output of ` +
+    lines.filter(isGenerated),
+    `${spec.model}: replace the table under "## ${heading}" with the output of ` +
       `npm run docs-table -- --model ${spec.model}`,
   );
+}
+
+/** A reuse model gives everything the upstream device gives, whatever it adds. */
+export function assertInherits(spec, properties, upstream) {
+  const missing = upstream.filter((property) => !properties.includes(property));
+  assert.deepEqual(missing, [], `${spec.model} lacks what ${spec.reuse.vendor} ${spec.reuse.model} exposes`);
 }
 
 /**
@@ -98,8 +108,10 @@ export function deviceSuite(model, extra) {
     };
   }
 
+  // A reuse model has no DPs of its own: any still in its spec are not in the converter.
+  const datapoints = spec.reuse ? [] : spec.datapoints;
   // A DP without a property (an icon, or raw or bitmap without a role) is not supported yet.
-  const supported = spec.datapoints.filter((dp) => propertyOf(dp) !== null);
+  const supported = datapoints.filter((dp) => propertyOf(dp) !== null);
 
   test(`${model}: the shipped converter loads`, async () => {
     assert.equal((await load()).length, 1);
@@ -130,16 +142,33 @@ export function deviceSuite(model, extra) {
     });
   }
 
-  test(`${model}: every supported DP has an entity`, async () => {
-    assertExposed(spec, (await open()).definition.exposes);
-  });
+  if (spec.reuse) {
+    for (const manufacturerName of spec.manufacturerNames) {
+      test(`${model}: ${manufacturerName} has everything ${spec.reuse.vendor} ${spec.reuse.model} exposes`, async () => {
+        const upstream = await findUpstream(spec.zigbeeModel, manufacturerName);
+        assert.deepEqual(
+          {vendor: upstream?.vendor, model: upstream?.model},
+          spec.reuse,
+          `"reuse" is not what npm run check-upstream -- --model ${model} finds`,
+        );
+        const {definition, device} = await open(manufacturerName);
+        assertInherits(spec, exposedProperties(definition, device), upstream.exposes);
+      });
+    }
+  } else {
+    test(`${model}: every supported DP has an entity`, async () => {
+      assertExposed(spec, (await open()).definition.exposes);
+    });
+  }
 
-  test(`${model}: the docs page has a status, the DP table and what is not supported`, async () => {
+  test(`${model}: the docs page has a status, the generated table and what is not supported`, async () => {
     const page = await readFile(kitFile(`docs/devices/${model}.md`), 'utf8');
     assertStatus(page, spec);
-    assertTable(page, spec, (await open()).definition.exposes);
+    const {definition, device} = await open();
+    assertTable(page, spec, exposesOf(definition, device));
     if (spec.fictional) assert.equal(page.split('\n')[0], '**Fictional example: not a real Maxsen product.**');
     if (spec.fingerprintPlaceholder) assert.match(page, /placeholder/);
+    if (spec.reuse) return;
     const notSupported = page.match(/^## Not yet supported$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1];
     assert.ok(notSupported, 'the page needs a "## Not yet supported" section');
     for (const dp of spec.datapoints.filter((each) => propertyOf(each) === null)) {

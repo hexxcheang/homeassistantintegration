@@ -226,7 +226,8 @@ export function validateSpec(spec) {
     if (names.includes(PLACEHOLDER_MANUFACTURER) && spec.fingerprintPlaceholder !== true) {
       problems.push(`${PLACEHOLDER_MANUFACTURER} is not a real name. Set "fingerprintPlaceholder" to true.`);
     }
-    const mustLookFictional = spec.fictional === true;
+    // A reused device needs the name upstream knows, or there is nothing to find.
+    const mustLookFictional = spec.fictional === true && spec.reuse === undefined;
     if (mustLookFictional && !names.every((name) => name.startsWith(FICTIONAL_PREFIX))) {
       problems.push(`This spec is fictional, so every manufacturer name must start with ${FICTIONAL_PREFIX}.`);
     }
@@ -237,7 +238,12 @@ export function validateSpec(spec) {
     problems.push('Set "openQuestions" to a list of questions, or remove it.');
   }
 
-  problems.push(...datapointProblems(spec.datapoints));
+  const {reuse} = spec;
+  if (reuse !== undefined && !(isObject(reuse) && isText(reuse.vendor) && isText(reuse.model))) {
+    problems.push('Set "reuse" to {"vendor": …, "model": …}, the names npm run check-upstream gives, or remove it.');
+  }
+  // A reused device takes everything from upstream, so it needs no datapoints of its own.
+  if (reuse === undefined || spec.datapoints !== undefined) problems.push(...datapointProblems(spec.datapoints));
 
   if (problems.length) {
     throw new SpecError(problems, modelProblem ? 'The spec' : `The spec for ${spec.model}`);

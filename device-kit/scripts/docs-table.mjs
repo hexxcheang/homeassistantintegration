@@ -1,10 +1,12 @@
-// The datapoint table of a device's docs page, made from its spec and its built converter so that it
-// cannot say something else than they do.
+// The table of a device's docs page, made from its spec and its built converter so that it cannot say
+// something else than they do: the datapoints, or for a reuse model what it inherits from upstream.
 import {readFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import * as zhc from 'zigbee-herdsman-converters';
+import {quietLibrary} from './check-upstream.mjs';
+import {exposesOf, standInDevice} from '../src/lib/reuse.mjs';
 import {modelNameProblem, propertyOf, validateSpec} from '../src/lib/spec.mjs';
 
 const KIT_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -73,6 +75,35 @@ export function docsTable(spec, exposes) {
   ];
 }
 
+/** The names of the upstream device a reuse model wraps, as its docs page gives them. */
+const upstreamLine = ({reuse}) => `Upstream device: ${reuse.vendor} ${reuse.model}`;
+
+/** The lines of a reuse model, which has no DPs: the upstream device, and a row for each inherited property. */
+function inheritedLines(spec, exposes) {
+  const rows = exposes.flatMap((expose) => {
+    if (!expose.property) {
+      const kind = expose.type[0].toUpperCase() + expose.type.slice(1);
+      return expose.features.map(({property}) => [property, kind]);
+    }
+    if (expose.property === 'action') return [['action', 'Device trigger']];
+    return [[expose.property, `${kindOf(expose)}${expose.unit ? ` (${expose.unit})` : ''}`]];
+  });
+  return [
+    upstreamLine(spec),
+    '',
+    '| Property | Home Assistant entity |',
+    '|----------|-----------------------|',
+    ...rows.map(([property, entity]) => `| ${code(property)} | ${entity} |`),
+  ];
+}
+
+/** Where a device's docs page describes what the device does, and the lines that belong there. */
+export function docsSection(spec, exposes) {
+  return spec.reuse
+    ? {heading: 'Upstream device', lines: inheritedLines(spec, exposes)}
+    : {heading: 'Datapoints', lines: docsTable(spec, exposes)};
+}
+
 async function tableFor(root, model) {
   const problem = modelNameProblem(model);
   if (problem) throw new Error(problem);
@@ -86,8 +117,9 @@ async function tableFor(root, model) {
       throw new Error(`Cannot load converters/${model}.mjs. Run npm run build first.`);
     },
   );
-  const {exposes} = zhc.prepareDefinition(definition);
-  return docsTable(spec, exposes).join('\n');
+  const device = standInDevice(spec.zigbeeModel, spec.manufacturerNames[0]);
+  const exposes = exposesOf(zhc.prepareDefinition(definition), device);
+  return docsSection(spec, exposes).lines.join('\n');
 }
 
 const USAGE = 'Usage: npm run docs-table -- --model <model> [--root <kit folder>]';
@@ -100,6 +132,7 @@ async function main(args) {
     throw new Error(`${error.message}\n${USAGE}`);
   }
   if (!values.model) throw new Error(`Name the model with --model.\n${USAGE}`);
+  quietLibrary();
   console.log(await tableFor(values.root ? resolve(values.root) : KIT_ROOT, values.model));
 }
 

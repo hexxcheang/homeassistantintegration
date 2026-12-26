@@ -6,9 +6,9 @@ import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import * as zhc from 'zigbee-herdsman-converters';
-import {docsTable} from '../scripts/docs-table.mjs';
+import {docsSection, docsTable} from '../scripts/docs-table.mjs';
 import {defineTuyaDevice} from '../src/lib/define.mjs';
-import {assertExposed, assertStatus, assertTable} from './device-suite.mjs';
+import {assertExposed, assertInherits, assertStatus, assertTable} from './device-suite.mjs';
 
 const spec = JSON.parse(await readFile(new URL('fixtures/specs/example-screen.json', import.meta.url), 'utf8'));
 const exposesOf = (s) => zhc.prepareDefinition(defineTuyaDevice(s)).exposes;
@@ -64,6 +64,28 @@ test('a page whose table differs in a code, type or access fails', () => {
   }
   assert.throws(() => assertTable(withTable(`${table}\n| 250 | extra | bool | rw | Switch |`), spec, exposes), /docs-table/);
   assert.throws(() => assertTable('no table', spec, exposes), /docs-table/);
+});
+
+test('a reuse model must keep every upstream property', () => {
+  const reuse = {model: 'example-x', reuse: {vendor: 'Tuya', model: 'M8Pro'}};
+  assertInherits(reuse, ['state', 'power', 'note'], ['state', 'power']);
+  assert.throws(() => assertInherits(reuse, ['state'], ['state', 'power']), /example-x lacks what Tuya M8Pro exposes/);
+});
+
+test('npm run docs-table prints what a reuse model inherits, and the page must have it', async () => {
+  const script = fileURLToPath(new URL('../scripts/docs-table.mjs', import.meta.url));
+  const {stdout, stderr} = await promisify(execFile)(process.execPath, [script, '--model', 'example-reuse-plug']);
+  assert.equal(stderr, '');
+  assert.match(stdout, /^Upstream device: EIGHTREE EIGHTREE Socket\n\n\| Property \| Home Assistant entity \|\n/);
+  assert.match(stdout, /^\| `state` \| Switch \|$/m);
+  assert.match(stdout, /^\| `power` \| Sensor \(W\) \|$/m);
+
+  const reuse = {model: 'example-x', reuse: {vendor: 'Tuya', model: 'M8Pro'}};
+  const withLines = (text) => `# x\n\n## Upstream device\n\n${text}\n\n## Install\n`;
+  const lines = docsSection(reuse, exposes).lines.join('\n');
+  assertTable(withLines(lines), reuse, exposes);
+  assert.throws(() => assertTable(withLines(lines.replace('M8Pro', 'M9')), reuse, exposes), /under "## Upstream device"/);
+  assert.throws(() => assertTable(withLines(lines.replace(/^\| `backlight.*\n/m, '')), reuse, exposes), /docs-table/);
 });
 
 test('npm run docs-table prints the table of a built device', async () => {

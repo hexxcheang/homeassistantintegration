@@ -232,6 +232,11 @@ export function validateSpec(spec) {
     }
   }
 
+  const {openQuestions = []} = spec;
+  if (!Array.isArray(openQuestions) || !openQuestions.every(isText)) {
+    problems.push('Set "openQuestions" to a list of questions, or remove it.');
+  }
+
   problems.push(...datapointProblems(spec.datapoints));
 
   if (problems.length) {

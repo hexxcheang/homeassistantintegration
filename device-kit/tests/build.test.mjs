@@ -107,6 +107,25 @@ test('a placeholder fingerprint prints a warning', async () => {
   assert.equal(stderr, 'Warning: example-screen has a placeholder fingerprint and will not match a real device.\n');
 });
 
+test('a spec with open questions is not built, and nothing is written for any model', async () => {
+  const root = await kit('example-meter', 'example-screen');
+  await editSpec(root, 'example-screen', (spec) => { spec.openQuestions = ['Is DP 1 a scene?', 'What is DP 2?']; });
+  for (const args of [[], ['--check']]) {
+    const {code, stderr} = await build(root, ...args);
+    assert.equal(code, 1);
+    assert.equal(
+      stderr,
+      'example-screen has 2 open questions in datapoints/example-screen.json. ' +
+        'Answer each one, then delete it from openQuestions.\n- Is DP 1 a scene?\n- What is DP 2?\n',
+    );
+    assert.deepEqual(await converters(root), []);
+  }
+  await editSpec(root, 'example-screen', (spec) => { spec.openQuestions = ['Is DP 1 a scene?']; });
+  assert.match((await build(root)).stderr, /^example-screen has 1 open question in /);
+  await editSpec(root, 'example-screen', (spec) => { spec.openQuestions = []; });
+  assert.equal((await build(root)).code, 0);
+});
+
 test('an import of any other package fails the build, installed or not, and nothing is written', async () => {
   // semver is in the kit's node_modules; esbuild would bundle or leave it without a word.
   for (const name of ['semver', 'not-a-package', 'fs']) {

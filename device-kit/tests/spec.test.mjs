@@ -157,3 +157,12 @@ test('a raw DP becomes no property, so its code can be anything', () => {
   );
   assert.equal(validateSpec(spec), spec);
 });
+
+test('openQuestions is a list of sentences, or absent', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const spec = JSON.parse(await readFile(new URL('fixtures/specs/example-meter.json', import.meta.url), 'utf8'));
+  for (const openQuestions of [[], ['What is DP 1?']]) validateSpec({...spec, openQuestions});
+  for (const openQuestions of ['What?', [''], [1], null]) {
+    assert.throws(() => validateSpec({...spec, openQuestions}), /openQuestions/);
+  }
+});

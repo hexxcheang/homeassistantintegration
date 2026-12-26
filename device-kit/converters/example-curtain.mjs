@@ -338,6 +338,10 @@ function validateSpec(spec) {
       problems.push(`This spec is fictional, so every manufacturer name must start with ${FICTIONAL_PREFIX}.`);
     }
   }
+  const { openQuestions = [] } = spec;
+  if (!Array.isArray(openQuestions) || !openQuestions.every(isText)) {
+    problems.push('Set "openQuestions" to a list of questions, or remove it.');
+  }
   problems.push(...datapointProblems(spec.datapoints));
   if (problems.length) {
     throw new SpecError(problems, modelProblem ? "The spec" : `The spec for ${spec.model}`);

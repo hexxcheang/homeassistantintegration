@@ -37,6 +37,14 @@ async function readSpec(root, model) {
   if (spec.model !== model) {
     throw new Error(`${file} is for the model ${spec.model}. Name the spec, its source and its model alike.`);
   }
+  const {openQuestions = []} = spec;
+  if (openQuestions.length) {
+    const count = openQuestions.length === 1 ? '1 open question' : `${openQuestions.length} open questions`;
+    throw new Error(
+      `${model} has ${count} in ${file}. Answer each one, then delete it from openQuestions.\n` +
+        openQuestions.map((question) => `- ${question}`).join('\n'),
+    );
+  }
   return spec;
 }
 

@@ -43,13 +43,23 @@ const FOUR = [
 const HEADER = 'id,code,name,type,access,min,max,scale,unit,values,role,gang,property,encoding,maxLength,maxUnit';
 const csv = (...rows) => [HEADER, ...rows, ''].join('\n');
 const scaleQuestion = (dp) => `${dp} has no scale in the export: is its value shifted by any decimal places?`;
-const LABEL_QUESTION = 'DP 103 (name_1) looks like a screen label: which encoding and maximum length does it use?';
+const LABEL_FIELDS =
+  '"encoding" (utf8-hex4 | utf8 for a string DP, utf8-raw for a raw DP), "maxLength" (a whole number from 1), ' +
+  '"maxUnit" (bytes | chars)';
+const labelQuestion = (maxlen) =>
+  `DP 103 (name_1) looks like a screen label: if so set "role": "label" or "scene_label", "gang": 1, ${LABEL_FIELDS}.` +
+  (maxlen ? ` The export says maxlen ${maxlen}.` : '');
+const POWER_QUESTION = 'DP 19 (cur_power) looks like the power reading: if so set "role": "power".';
+const SWITCH_QUESTION =
+  'DP 24 (switch_1) looks like the switch of gang 1: if so set "role": "switch", "gang": 1. ' +
+  'A device with only one switch needs no "gang".';
+const fourQuestions = (maxlen) => [POWER_QUESTION, SWITCH_QUESTION, labelQuestion(maxlen)];
 
-for (const [name, kind] of [['things-model.json', 'json'], ['device-specification.json', 'json'], ['template.csv', 'csv']]) {
-  test(`imports ${name} and asks about the label instead of giving it a role`, async () => {
+for (const [name, kind, maxlen] of [['things-model.json', 'json', 255], ['device-specification.json', 'json', 255], ['template.csv', 'csv']]) {
+  test(`imports ${name} and asks about roles instead of giving them`, async () => {
     const {datapoints, questions} = importExport(await text(name), kind);
     assert.deepEqual(datapoints, FOUR);
-    assert.deepEqual(questions, [LABEL_QUESTION]);
+    assert.deepEqual(questions, fourQuestions(maxlen));
   });
 }
 
@@ -102,7 +112,7 @@ test('asks about a missing scale in a data model', () => {
   const model = {services: [{properties: [{abilityId: 19, code: 'cur_power', accessMode: 'ro', typeSpec}]}]};
   const {datapoints, questions} = importExport(JSON.stringify(model), 'json');
   assert.equal(datapoints[0].scale, 0);
-  assert.deepEqual(questions, [scaleQuestion('DP 19 (cur_power)')]);
+  assert.deepEqual(questions, [scaleQuestion('DP 19 (cur_power)'), POWER_QUESTION]);
 });
 
 test('asks about a missing scale in a device specification', () => {
@@ -110,7 +120,7 @@ test('asks about a missing scale in a device specification', () => {
   const spec = {status: [{dp_id: 19, code: 'cur_power', type: 'Integer', values}]};
   const {datapoints, questions} = importExport(JSON.stringify(spec), 'json');
   assert.equal(datapoints[0].scale, 0);
-  assert.deepEqual(questions, [scaleQuestion('DP 19 (cur_power)')]);
+  assert.deepEqual(questions, [scaleQuestion('DP 19 (cur_power)'), POWER_QUESTION]);
 });
 
 test('asks about a blank scale and a blank unit in the CSV', () => {
@@ -120,6 +130,7 @@ test('asks about a blank scale and a blank unit in the CSV', () => {
   assert.deepEqual(questions, [
     scaleQuestion('DP 19 (cur_power)'),
     'DP 19 (cur_power) has no unit in the export: which unit is it, or does it have none?',
+    POWER_QUESTION,
   ]);
 });
 
@@ -189,7 +200,7 @@ test('writes a valid spec and a copy of the raw export', async () => {
   assert.deepEqual(spec.manufacturerNames, ['_TZE200_abc']);
   assert.deepEqual(spec.datapoints, FOUR);
   assert.equal(await readFile(join(root, 'datapoints', 'raw', 'demo.json'), 'utf8'), await text('things-model.json'));
-  assert.deepEqual(questions, [LABEL_QUESTION]);
+  assert.deepEqual(questions, fourQuestions(255));
 });
 
 test('an example- model is marked fictional', async () => {
@@ -230,6 +241,101 @@ test('a model name cannot lead outside the datapoints folder', async () => {
   assert.deepEqual(await filesIn(root), []);
 });
 
+/** A data model export of [id, code, type, more] rows, with no scale or unit left open. */
+const model = (...rows) =>
+  JSON.stringify({services: [{properties: rows.map(([abilityId, code, type = 'bool', more = {}]) => ({
+    abilityId, code, accessMode: 'rw', typeSpec: {type, ...(type === 'value' && {min: 0, max: 100, scale: 0, unit: ''}), ...more},
+  }))}]});
+
+const ROLE_FIELDS = ['role', 'gang', 'property', 'encoding', 'maxLength', 'maxUnit'];
+
+// [what, rows, question]
+const PATTERNS = [
+  ['a switch without a number', [[1, 'Switch']], 'DP 1 (Switch) looks like the switch: if so set "role": "switch".'],
+  ['a scene button', [[1, 'SCENE_2', 'enum', {range: ['press']}]],
+    'DP 1 (SCENE_2) looks like the scene button of gang 2: if so set "role": "scene", "gang": 2.'],
+  ['a backlight', [[101, 'backlight_switch']], 'DP 101 (backlight_switch) looks like the backlight: if so set "role": "backlight".'],
+  ['a current', [[18, 'cur_current', 'value']], 'DP 18 (cur_current) looks like the current reading: if so set "role": "current".'],
+  ['a voltage', [[20, 'CUR_VOLTAGE', 'value']], 'DP 20 (CUR_VOLTAGE) looks like the voltage reading: if so set "role": "voltage".'],
+  ['an energy', [[17, 'add_ele', 'value']], 'DP 17 (add_ele) looks like the energy reading: if so set "role": "energy".'],
+  ['a cover control', [[1, 'control', 'enum', {range: ['open', 'stop', 'close']}]],
+    'DP 1 (control) looks like the open, stop and close of a cover: if so set "role": "cover_control".'],
+  ['a cover control in capitals', [[1, 'control', 'enum', {range: ['OPEN', 'STOP', 'CLOSE']}]],
+    'DP 1 (control) looks like the open, stop and close of a cover: if so set "role": "cover_control" ' +
+    'and write those three "values" in small letters.'],
+  ['a cover target', [[2, 'percent_control', 'value']],
+    'DP 2 (percent_control) looks like a cover position: if so set "role": "cover_position".'],
+  ['a raw label without a number', [[9, 'devname', 'raw']],
+    `DP 9 (devname) looks like a screen label: if so set "role": "label" or "scene_label", "gang" (a whole number from 1), ${LABEL_FIELDS}.`],
+];
+
+for (const [what, rows, question] of PATTERNS) {
+  test(`asks about ${what} and assigns nothing`, () => {
+    const {datapoints, questions} = importExport(model(...rows), 'json');
+    assert.deepEqual(questions, [question]);
+    for (const field of ROLE_FIELDS) assert.equal(datapoints[0][field], undefined, field);
+  });
+}
+
+test('asks one question for the DPs of one kind, naming them all', () => {
+  const rows = [
+    ...[1, 2, 3, 4].map((n) => [23 + n, `switch_${n}`]),
+    ...[1, 2, 3, 4].map((n) => [102 + n, `name_${n}`, 'string', {maxlen: 255}]),
+    [107, 'scene_name_1', 'string', {maxlen: 32}], [109, 'scene_name_3', 'string', {maxlen: 64}],
+    [2, 'percent_control', 'value'], [3, 'percent_state', 'value'],
+    ...[1, 2, 3, 4].map((n) => [17 + n, `mode_${n}`, 'enum', {range: ['a', 'b']}]),
+  ];
+  const {datapoints, questions} = importExport(model(...rows), 'json');
+  assert.deepEqual(questions, [
+    'DPs 2-3 (percent_control, percent_state) look like cover positions: if so set "role": "cover_position" on each.',
+    'DPs 18-21 (mode_1..mode_4) look like one setting per gang: if so set "property": "mode" on each, ' +
+      'with "gang": 1, 2, 3, 4 in that order.',
+    'DPs 24-27 (switch_1..switch_4) look like the switches of gangs 1, 2, 3, 4: if so set "role": "switch" on each, ' +
+      'with "gang": 1, 2, 3, 4 in that order.',
+    'DPs 103-106 (name_1..name_4) look like screen labels: if so set "role": "label" or "scene_label" on each, ' +
+      `"gang": 1, 2, 3, 4 in that order, ${LABEL_FIELDS}. The export says maxlen 255.`,
+    'DPs 107, 109 (scene_name_1, scene_name_3) look like screen labels: if so set "role": "label" or "scene_label" on each, ' +
+      `"gang": 1, 3 in that order, ${LABEL_FIELDS}. The export says maxlen 32 (DP 107), 64 (DP 109).`,
+  ]);
+  assert.ok(datapoints.every((dp) => ROLE_FIELDS.every((field) => dp[field] === undefined)));
+});
+
+test('asks nothing where no role is likely', () => {
+  const rows = [[1, 'countdown_1', 'value'], [2, 'child_lock'], [3, 'switch_mode', 'enum', {range: ['a']}],
+    [4, 'backlight_mode', 'enum', {range: ['a']}], [5, 'cur_power', 'string'], [6, 'control', 'enum', {range: ['up', 'down']}],
+    [7, 'blob_1', 'raw'], [8, 'blob_2', 'raw']];
+  assert.deepEqual(importExport(model(...rows), 'json').questions, []);
+});
+
+test('asks nothing about what a CSV already says', () => {
+  const rows = ['24,switch_1,,bool,rw,,,,,,switch,1,,,,', '18,mode_1,,bool,rw,,,,,,,1,mode,,,', '19,mode_2,,bool,rw,,,,,,,2,mode,,,'];
+  assert.deepEqual(importExport(csv(...rows), 'csv').questions, []);
+});
+
+test('groups the DPs that have no scale', () => {
+  const properties = [9, 10].map((abilityId) => ({abilityId, code: `t${abilityId}`, accessMode: 'rw', typeSpec: {type: 'value', min: 0, max: 1}}));
+  assert.deepEqual(importExport(JSON.stringify({services: [{properties}]}), 'json').questions, [
+    'DPs 9-10 (t9, t10) have no scale in the export: is each value shifted by any decimal places?',
+  ]);
+});
+
+test('saves the open questions in the spec, without the fingerprint one', async () => {
+  const root = await kitRoot();
+  const {questions} = await importFile(fixture('things-model.json'), {model: 'demo', root});
+  const spec = validateSpec(JSON.parse(await readFile(join(root, 'datapoints', 'demo.json'), 'utf8')));
+  assert.deepEqual(spec.openQuestions, fourQuestions(255));
+  assert.match(questions.at(-1), /zigbeeModel/);
+  assert.equal(spec.fingerprintPlaceholder, true);
+});
+
+test('a spec with nothing to ask has no openQuestions', async () => {
+  const root = await kitRoot();
+  const file = join(root, 'export.json');
+  await writeFile(file, model([1, 'child_lock']));
+  await importFile(file, {model: 'demo', root});
+  assert.equal('openQuestions' in JSON.parse(await readFile(join(root, 'datapoints', 'demo.json'), 'utf8')), false);
+});
+
 const run = (...args) => promisify(execFile)(process.execPath, [CLI, ...args]);
 
 test('the command line prints what it wrote and what to ask', async () => {
@@ -238,6 +344,11 @@ test('the command line prints what it wrote and what to ask', async () => {
     '--manufacturer', '_TZE200_b', '--zigbee-model', 'TS0601', '--out', root);
   assert.match(stdout, /demo\.json/);
   assert.match(stdout, /Ask the developer: DP 103 \(name_1\)/);
+  assert.match(stdout, /saved in .*demo\.json under "openQuestions".*npm run build refuses/);
+  assert.ok(stdout.endsWith(
+    'The roles the kit knows: switch, label, scene_label, scene, backlight, power, current, voltage, energy, ' +
+      'cover_control, cover_position, icon.\n',
+  ));
   const spec = JSON.parse(await readFile(join(root, 'datapoints', 'demo.json'), 'utf8'));
   assert.deepEqual(spec.manufacturerNames, ['_TZE200_a', '_TZE200_b']);
 });

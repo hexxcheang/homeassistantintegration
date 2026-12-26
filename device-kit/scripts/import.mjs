@@ -5,6 +5,7 @@ import {extname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {datapointProblems, modelNameProblem, SpecError, validateSpec} from '../src/lib/spec.mjs';
+import {roleQuestions, ROLES_LINE, valueQuestions} from './questions.mjs';
 
 const KIT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -55,17 +56,19 @@ function datapoint(source) {
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }
 
-/** What to ask about the value DPs an export leaves open. Only the CSV has a unit cell to leave blank. */
-function valueQuestions(sources, {askUnit = false} = {}) {
-  return sources.flatMap(({id, code, type, scale, unit}) => {
-    if (mapped(TYPE_NAMES, type) !== 'value') return [];
-    const dp = `DP ${id} (${code})`;
+/** The value DPs an export leaves open. Only the CSV has a unit cell to leave blank. */
+function valueGaps(sources, {askUnit = false} = {}) {
+  return sources.flatMap((dp) => {
+    if (mapped(TYPE_NAMES, dp.type) !== 'value') return [];
     return [
-      scale == null && `${dp} has no scale in the export: is its value shifted by any decimal places?`,
-      askUnit && unit == null && `${dp} has no unit in the export: which unit is it, or does it have none?`,
+      dp.scale == null && {dp, missing: 'scale'},
+      askUnit && dp.unit == null && {dp, missing: 'unit'},
     ].filter(Boolean);
   });
 }
+
+/** The longest label an export allows, by DP id. The spec has no such field, so it is only quoted. */
+const maxlensOf = (entries) => new Map(entries.filter(([, maxlen]) => maxlen !== undefined));
 
 const refuse = (problem) => {
   throw new SpecError([`${problem} ${ACCEPTED}`], 'The export');
@@ -84,7 +87,8 @@ function fromThingsModel({services}) {
   const questions = skipped.length
     ? [`The export also has actions or events that were not imported: ${skipped.join(', ')}. Does the device need any of them?`]
     : [];
-  return {rows: sources.map(datapoint), problems: [], questions: [...questions, ...valueQuestions(sources)]};
+  const maxlens = maxlensOf(all('properties').map((property) => [property?.abilityId, property?.typeSpec?.maxlen]));
+  return {rows: sources.map(datapoint), problems: [], notes: questions, gaps: valueGaps(sources), maxlens};
 }
 
 function fromSpecification({functions = [], status = []}) {
@@ -107,6 +111,7 @@ function fromSpecification({functions = [], status = []}) {
     );
   }
 
+  const maxlens = [];
   const sources = entries.map((entry) => {
     let values = {};
     try {
@@ -114,10 +119,11 @@ function fromSpecification({functions = [], status = []}) {
     } catch {
       problems.push(`DP ${entry.id} (${entry.code}) has a "values" field that is not valid JSON. Export it again.`);
     }
-    const {min, max, scale, unit, range} = values;
+    const {min, max, scale, unit, range, maxlen} = values;
+    maxlens.push([entry.id, maxlen]);
     return {...entry, min, max, scale, unit, values: range};
   });
-  return {rows: sources.map(datapoint), problems, questions: valueQuestions(sources)};
+  return {rows: sources.map(datapoint), problems, notes: [], gaps: valueGaps(sources), maxlens: maxlensOf(maxlens)};
 }
 
 function fromJson(text) {
@@ -196,7 +202,16 @@ function fromCsv(text) {
     );
     sources.push(fields);
   });
-  return {rows: sources.map(datapoint), problems, questions: valueQuestions(sources, {askUnit: true})};
+  const gaps = valueGaps(sources, {askUnit: true});
+  return {rows: sources.map(datapoint), problems, notes: [], gaps, maxlens: new Map()};
+}
+
+/** An export as checked datapoints in id order, with what it leaves open. */
+function readExport(text, kind) {
+  const {rows, problems, ...open} = kind === 'csv' ? fromCsv(text) : fromJson(text);
+  const all = [...problems, ...datapointProblems(rows)];
+  if (all.length) throw new SpecError(all, 'The export');
+  return {datapoints: rows.toSorted((a, b) => a.id - b.id), ...open};
 }
 
 /**
@@ -206,17 +221,8 @@ function fromCsv(text) {
  * @throws {SpecError} listing every problem in the export
  */
 export function importExport(text, kind) {
-  const {rows, problems, questions} = kind === 'csv' ? fromCsv(text) : fromJson(text);
-  const all = [...problems, ...datapointProblems(rows)];
-  if (all.length) throw new SpecError(all, 'The export');
-
-  const datapoints = rows.toSorted((a, b) => a.id - b.id);
-  for (const {id, code, type, role} of datapoints) {
-    if (type === 'string' && role === undefined && /name/i.test(code)) {
-      questions.push(`DP ${id} (${code}) looks like a screen label: which encoding and maximum length does it use?`);
-    }
-  }
-  return {datapoints, questions};
+  const {datapoints, notes, gaps, maxlens} = readExport(text, kind);
+  return {datapoints, questions: [...notes, ...valueQuestions(gaps), ...roleQuestions(datapoints, maxlens)]};
 }
 
 const exists = (file) => access(file).then(() => true, () => false);
@@ -236,6 +242,8 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
   });
   const {datapoints, questions} = importExport(text, extension.slice(1));
 
+  // The fingerprint question is not saved: "fingerprintPlaceholder" already records it.
+  const openQuestions = [...questions];
   const placeholder = !zigbeeModel || manufacturers.length === 0;
   if (placeholder) {
     questions.push(
@@ -252,6 +260,7 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
     zigbeeModel: zigbeeModel ?? 'TS0601',
     manufacturerNames: manufacturers.length ? manufacturers : ['_TZE200_placeholder'],
     fingerprintPlaceholder: placeholder,
+    ...(openQuestions.length && {openQuestions}),
     datapoints,
   });
 
@@ -263,7 +272,7 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
   await mkdir(join(root, 'datapoints', 'raw'), {recursive: true});
   if (resolve(rawFile) !== resolve(rawCopy)) await copyFile(rawFile, rawCopy);
   await writeFile(specFile, `${JSON.stringify(spec, null, 2)}\n`);
-  return {specFile, rawCopy, questions};
+  return {specFile, rawCopy, questions, openQuestions};
 }
 
 const USAGE =
@@ -294,7 +303,7 @@ async function main(args) {
 
   // npm runs scripts from the kit's folder; a path the developer typed is relative to where they were.
   const from = process.env.npm_lifecycle_event === 'import' ? process.env.INIT_CWD : undefined;
-  const {specFile, rawCopy, questions} = await importFile(resolve(from ?? process.cwd(), positionals[0]), {
+  const {specFile, rawCopy, questions, openQuestions} = await importFile(resolve(from ?? process.cwd(), positionals[0]), {
     model: values.model,
     name: values.name,
     zigbeeModel: values['zigbee-model'],
@@ -304,6 +313,13 @@ async function main(args) {
   });
   console.log(`Wrote ${specFile}\nKept the raw export as ${rawCopy}`);
   for (const question of questions) console.log(`Ask the developer: ${question}`);
+  if (openQuestions.length) {
+    console.log(
+      `The questions about the datapoints are saved in ${specFile} under "openQuestions". Delete each one once it ` +
+        'is answered, also when the answer is no: npm run build refuses the model until then.',
+    );
+  }
+  console.log(ROLES_LINE);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

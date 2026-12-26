@@ -15,11 +15,11 @@ A curtain motor that opens, stops, closes and moves to a position, with a settin
 
 ## Datapoints
 
-| id | code | type | access | Home Assistant entity |
+| DP | Code | Type | Access | Home Assistant entity |
 |----|------|------|--------|-----------------------|
-| 1 | control | enum | rw | Cover: open, stop and close (`state`) |
-| 2 | percent_control | value | rw | Cover: target position (`position`) |
-| 3 | percent_state | value | ro | Cover: reported position (`position`) |
+| 1 | control | enum | rw | Cover (`state`) |
+| 2 | percent_control | value | rw | Cover (`position`) |
+| 3 | percent_state | value | ro | Cover (`position`) |
 | 5 | control_back_mode | enum | rw | Select `direction` |
 | 7 | work_state | enum | ro | Sensor `work_state` |
 

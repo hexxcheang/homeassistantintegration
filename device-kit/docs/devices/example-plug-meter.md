@@ -15,10 +15,10 @@ A smart plug with one socket that measures energy, current, power and voltage, w
 
 ## Datapoints
 
-| id | code | type | access | Home Assistant entity |
+| DP | Code | Type | Access | Home Assistant entity |
 |----|------|------|--------|-----------------------|
 | 1 | switch_1 | bool | rw | Switch `state` |
-| 9 | countdown_1 | value | rw | Number `countdown` |
+| 9 | countdown_1 | value | rw | Number `countdown` (s) |
 | 17 | add_ele | value | ro | Sensor `energy` (kWh) |
 | 18 | cur_current | value | ro | Sensor `current` (A) |
 | 19 | cur_power | value | ro | Sensor `power` (W) |

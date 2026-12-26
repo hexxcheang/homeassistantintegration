@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {docsTable, entityFor} from '../scripts/docs-table.mjs';
 import {propertyOf} from '../src/lib/spec.mjs';
 import {frame, loadConverter, mockDevice, report, resolve, set, withDefinitions} from './harness.mjs';
 
@@ -38,6 +39,40 @@ function sampleReport(dp) {
     default:
       return frame.string(dp.id, dp.encoding === 'utf8-hex4' ? '0041' : 'A');
   }
+}
+
+/** A person writes "verified" after the hardware checklist; an example has no hardware to check. */
+export function assertStatus(page, spec) {
+  const lines = page.match(/^Status:.*$/gm) ?? [];
+  assert.ok(
+    lines.length === 1 && /^Status: (unverified|verified)\r?$/.test(lines[0]),
+    `${spec.model}: the page needs one line "Status: unverified" or "Status: verified".`,
+  );
+  assert.ok(
+    !(spec.fictional && lines[0].trim() === 'Status: verified'),
+    `${spec.model} is fictional, so its page can never say "Status: verified". Write "Status: unverified".`,
+  );
+}
+
+/** A DP can have a working converter and still nothing in Home Assistant: that needs an expose. */
+export function assertExposed(spec, exposes) {
+  for (const dp of spec.datapoints) {
+    if (propertyOf(dp) !== null) {
+      assert.ok(entityFor(dp, exposes), `DP ${dp.id} (${dp.code}) has no entity: nothing exposes ${propertyOf(dp)}.`);
+    }
+  }
+}
+
+/** The page's DP table is exactly what `npm run docs-table` prints. */
+export function assertTable(page, spec, exposes) {
+  const section = page.split(/^## Datapoints\r?$/m)[1]?.split(/^## /m)[0] ?? '';
+  const found = section.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('|'));
+  assert.deepEqual(
+    found,
+    docsTable(spec, exposes),
+    `${spec.model}: replace the table under "## Datapoints" with the output of ` +
+      `npm run docs-table -- --model ${spec.model}`,
+  );
 }
 
 /**
@@ -95,18 +130,20 @@ export function deviceSuite(model, extra) {
     });
   }
 
-  test(`${model}: the docs page is unverified and lists every DP`, async () => {
+  test(`${model}: every supported DP has an entity`, async () => {
+    assertExposed(spec, (await open()).definition.exposes);
+  });
+
+  test(`${model}: the docs page has a status, the DP table and what is not supported`, async () => {
     const page = await readFile(kitFile(`docs/devices/${model}.md`), 'utf8');
-    assert.match(page, /^Status: unverified$/m);
+    assertStatus(page, spec);
+    assertTable(page, spec, (await open()).definition.exposes);
     if (spec.fictional) assert.equal(page.split('\n')[0], '**Fictional example: not a real Maxsen product.**');
     if (spec.fingerprintPlaceholder) assert.match(page, /placeholder/);
     const notSupported = page.match(/^## Not yet supported$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1];
     assert.ok(notSupported, 'the page needs a "## Not yet supported" section');
-    for (const dp of spec.datapoints) {
-      assert.match(page, new RegExp(`^\\| ${dp.id} \\|`, 'm'), `the DP table has no row for DP ${dp.id}`);
-      if (propertyOf(dp) === null) {
-        assert.match(notSupported, new RegExp(`\\bDP ${dp.id}\\b`), `DP ${dp.id} is not listed as not yet supported`);
-      }
+    for (const dp of spec.datapoints.filter((each) => propertyOf(each) === null)) {
+      assert.match(notSupported, new RegExp(`\\bDP ${dp.id}\\b`), `DP ${dp.id} is not listed as not yet supported`);
     }
   });
 

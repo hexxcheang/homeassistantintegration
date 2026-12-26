@@ -3,31 +3,11 @@
 <!--
 Copy this page to docs/devices/<model>.md and fill in every <...>.
 - Keep the first line only for an example-… model. For a real device, delete it.
-- Keep "Status: unverified". Only a person who has done the whole hardware checklist changes it.
-- Give every DP of the spec a row in the table, the unsupported ones too.
-- Delete this comment, and every line that does not apply to the device.
--->
+- Keep "Status: unverified". Only a person who has done the whole hardware checklist changes it, to
+  "Status: verified". An example-… page can never say verified.
+- Do not write the table under "## Datapoints
 
-# <model>: <name>
-
-Status: unverified
-
-## What it is
-
-<One or two sentences: the kind of device, how many gangs, what it measures or moves.>
-
-## Fingerprint
-
-- zigbeeModel: `<zigbeeModel>`
-- manufacturerName: `<manufacturerName>`
-- <If the spec has "fingerprintPlaceholder": true, say: "This is a placeholder fingerprint. It will not
-  match a real device until the real zigbeeModel and manufacturerName are put into the spec.">
-
-## Datapoints
-
-| id | code | type | access | Home Assistant entity |
-|----|------|------|--------|-----------------------|
-| <id> | <code> | <bool, value, enum, string, raw or bitmap> | <ro, wo or rw> | <Switch, Number, Sensor, Select, Text, Cover or Device trigger, with its property in `backticks`; "None (not yet supported)"> |
+<the output of npm run --silent docs-table -- --model <model>>
 
 ## Not yet supported
 

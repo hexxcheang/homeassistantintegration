@@ -15,7 +15,7 @@ A wall switch with four gangs and a screen. Each gang either switches its own lo
 
 ## Datapoints
 
-| id | code | type | access | Home Assistant entity |
+| DP | Code | Type | Access | Home Assistant entity |
 |----|------|------|--------|-----------------------|
 | 1 | scene_1 | enum | ro | Device trigger `scene_1` (property `action`) |
 | 2 | scene_2 | enum | ro | Device trigger `scene_2` (property `action`) |
@@ -39,7 +39,7 @@ A wall switch with four gangs and a screen. Each gang either switches its own lo
 | 108 | scene_name_2 | string | rw | Text `scene_name_l2` |
 | 109 | scene_name_3 | string | rw | Text `scene_name_l3` |
 | 110 | scene_name_4 | string | rw | Text `scene_name_l4` |
-| 111 | icon | raw | rw | None (not yet supported) |
+| 111 | icon | raw | rw | not yet supported |
 
 ## Not yet supported
 

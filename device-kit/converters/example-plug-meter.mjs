@@ -24,7 +24,7 @@ var example_plug_meter_default = {
     {
       id: 9,
       code: "countdown_1",
-      name: "countdown_1",
+      name: "Countdown",
       type: "value",
       access: "rw",
       min: 0,
@@ -84,7 +84,7 @@ var example_plug_meter_default = {
     {
       id: 41,
       code: "child_lock",
-      name: "child_lock",
+      name: "Child lock",
       type: "bool",
       access: "rw"
     }

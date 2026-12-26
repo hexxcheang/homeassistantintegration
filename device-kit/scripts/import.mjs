@@ -237,8 +237,8 @@ async function oldSpec(specFile, force) {
     throw new SpecError(
       [
         `${specFile} already exists. Add --force to import the new export into it: ${HAND_FIELDS.join(', ')} ` +
-          'and hand-edited names are kept for every DP whose id, code, type and range are unchanged, ' +
-          'and the run lists what changed.',
+          'and hand-edited names are kept for every DP whose id, code and type are unchanged; a changed range ' +
+          'or values list is taken from the new export, and the run lists what changed.',
       ],
       'The import',
     );

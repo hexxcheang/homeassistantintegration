@@ -4,6 +4,8 @@ import {idsAsked} from './questions.mjs';
 
 /** What only a developer says about a DP, beside its name. */
 export const HAND_FIELDS = ['role', 'gang', 'property', 'encoding', 'maxLength', 'maxUnit'];
+// These three say together what a DP is, so they are never taken from two places.
+const PLACE_FIELDS = ['role', 'gang', 'property'];
 // What the export says, and a developer may have answered or corrected.
 const EXPORT_FIELDS = ['min', 'max', 'scale', 'unit', 'values'];
 const RANGE_FIELDS = ['min', 'max', 'scale', 'values'];
@@ -13,26 +15,41 @@ const RANGE_FIELDS = ['min', 'max', 'scale', 'values'];
  * @param {object} next the DP in the newer export
  * @param {object|undefined} prev the DP in the export the spec was made from, where that is still known
  * @param {Set<string>} left the fields the newer export leaves open, for this DP
- * @returns the DP to write, or null when its code, type or range changed
+ * @returns the DP to write, for a DP whose code and type are unchanged
  */
 function carryOver(old, next, prev, left) {
-  // Export against export where possible, so that a hand-corrected range is not taken for a changed one.
-  const before = prev ?? old;
-  const rangeChanged = RANGE_FIELDS.some((field) => !(!prev && left.has(field)) && !same(before[field], next[field]));
-  if (old.code !== next.code || old.type !== next.type || rangeChanged) return null;
-
   const dp = {...next};
   if (prev ? old.name !== prev.name : old.name !== old.code) dp.name = old.name;
-  for (const field of HAND_FIELDS) {
-    // A field that is as the export had it is the export's own, so the newer export decides it.
-    if (old[field] !== undefined && !(prev && same(old[field], prev[field]))) dp[field] = old[field];
-  }
-  for (const field of EXPORT_FIELDS) {
-    if (prev ? !same(old[field], prev[field]) : left.has(field)) {
+
+  // Fields that are as the export had them are the export's own, so the newer export decides them.
+  const byHand = (fields) =>
+    prev ? fields.some((field) => !same(old[field], prev[field])) : fields.some((field) => old[field] !== undefined);
+  if (byHand(PLACE_FIELDS)) {
+    for (const field of PLACE_FIELDS) {
+      delete dp[field];
       if (old[field] !== undefined) dp[field] = old[field];
     }
   }
+  for (const field of HAND_FIELDS.filter((each) => !PLACE_FIELDS.includes(each))) {
+    if (old[field] !== undefined && byHand([field])) dp[field] = old[field];
+  }
+
+  // A range or values list the export changed is taken. A correction stands while the export says the same.
+  for (const field of EXPORT_FIELDS) {
+    const corrected = prev && same(prev[field], next[field]) && !same(old[field], prev[field]);
+    if ((left.has(field) || corrected) && old[field] !== undefined) dp[field] = old[field];
+  }
   return dp;
+}
+
+const shown = (value) => (Array.isArray(value) ? `[${value.join(', ')}]` : value);
+
+/** What the newer export says differently about a DP's range or values, as "max 100 → 200". */
+function rangeChanges(old, next, prev, left) {
+  const before = prev ?? old;
+  return RANGE_FIELDS.filter((field) => !left.has(field) && !same(before[field], next[field])).map(
+    (field) => `${field} ${shown(before[field])} → ${shown(next[field])}`,
+  );
 }
 
 const listed = (dps) => dps.map(({id, code}) => `${id} (${code})`).join(', ');
@@ -50,16 +67,21 @@ export function mergeDatapoints(old, next, prev, gaps) {
   const [before, earlier] = [byId(old), byId(prev)];
   const added = [];
   const changed = [];
+  const ranges = [];
   const datapoints = next.map((dp) => {
     const mine = before.get(dp.id);
     if (!mine) {
       added.push(dp);
       return dp;
     }
+    if (mine.code !== dp.code || mine.type !== dp.type) {
+      changed.push(dp);
+      return dp;
+    }
     const left = new Set(gaps.filter((gap) => gap.dp.id === dp.id).map(({missing}) => missing));
-    const carried = carryOver(mine, dp, earlier.get(dp.id), left);
-    if (!carried) changed.push(dp);
-    return carried ?? dp;
+    const differences = rangeChanges(mine, dp, earlier.get(dp.id), left);
+    if (differences.length) ranges.push(`DP ${dp.id} (${dp.code}): ${differences.join(', ')}.`);
+    return carryOver(mine, dp, earlier.get(dp.id), left);
   });
   const kept = byId(next);
   const removed = old.filter(({id}) => !kept.has(id));
@@ -67,7 +89,8 @@ export function mergeDatapoints(old, next, prev, gaps) {
   const changes = [
     added.length && `DPs added: ${listed(added)}.`,
     removed.length && `DPs removed: ${listed(removed)}.`,
-    changed.length && `DPs whose code, type or range changed, so their hand-set fields are dropped: ${listed(changed)}.`,
+    changed.length && `DPs whose code or type changed, so their hand-set fields are dropped: ${listed(changed)}.`,
+    ...ranges,
   ].filter(Boolean);
   return {
     datapoints,

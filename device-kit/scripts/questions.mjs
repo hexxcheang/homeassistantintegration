@@ -74,10 +74,16 @@ const each = (entries) => (many(entries) ? ' on each' : '');
 const looks = (entries, one, several) => `${subject(entries.map(({dp}) => dp))} ${many(entries) ? `look like ${several}` : `looks like ${one}`}`;
 
 const QUESTIONS = {
-  switch(entries, {switches}) {
+  switch(entries, {switches, numberedSwitches}) {
     const [{gang}] = entries;
     const gangs = entries.map((entry) => entry.gang).join(', ');
-    if (!gang) return `${looks(entries, 'the switch', 'switches')}: if so set "role": "switch"${each(entries)}.`;
+    if (!gang) {
+      const what = looks(entries, 'a switch for the whole device', 'switches for the whole device');
+      const master = numberedSwitches
+        ? ' A master switch beside gang switches usually stays without a role (it then appears as its own on/off entity).'
+        : '';
+      return `${what}: if so set "role": "switch"${many(entries) ? ' on one of them' : ''} with no gang.${master}`;
+    }
     const what = looks(entries, `the switch of gang ${gang}`, `the switches of gangs ${gangs}`);
     const fields = many(entries) ? `on each, with ${gangList(entries)}` : `, ${gangList(entries)}`;
     const alone = switches === 1 ? ' A device with only one switch needs no "gang".' : '';
@@ -142,13 +148,17 @@ export function roleQuestions(datapoints, maxlens, wanted = () => true) {
     const hasSiblings = prefixes.filter((other) => other.prefix === prefix).length > 1;
     return {dp, prefix, gang, kind: looksLike(dp, hasSiblings)};
   });
-  const switches = datapoints.filter(({type, code}) => type === 'bool' && numbered(code).prefix === 'switch').length;
+  const allSwitches = datapoints.filter(({type, code}) => type === 'bool' && numbered(code).prefix === 'switch');
+  const switches = allSwitches.length;
+  const numberedSwitches = allSwitches.filter(({code}) => numbered(code).gang).length;
   const asked = entries.filter(({kind, dp}) => kind && wanted(dp));
-  const key = ({kind, prefix, dp}) => {
+  const key = ({kind, prefix, gang, dp}) => {
     if (kind === 'reading') return dp.code.toLowerCase();
+    // A plain switch is not one of the gang switches.
+    if (kind === 'switch') return `${kind} ${gang ? 'gang' : 'whole'}`;
     return BY_PREFIX.includes(kind) ? `${kind} ${prefix}` : kind;
   };
-  return groupBy(asked, key).map((group) => QUESTIONS[group[0].kind](group, {maxlens, switches}));
+  return groupBy(asked, key).map((group) => QUESTIONS[group[0].kind](group, {maxlens, switches, numberedSwitches}));
 }
 
 /** @param {{dp: {id: number, code: string}, missing: 'scale'|'unit'}[]} gaps value DPs an export leaves open */

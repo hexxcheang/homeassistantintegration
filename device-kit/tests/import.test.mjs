@@ -251,7 +251,8 @@ const ROLE_FIELDS = ['role', 'gang', 'property', 'encoding', 'maxLength', 'maxUn
 
 // [what, rows, question]
 const PATTERNS = [
-  ['a switch without a number', [[1, 'Switch']], 'DP 1 (Switch) looks like the switch: if so set "role": "switch".'],
+  ['a switch without a number', [[1, 'Switch']],
+    'DP 1 (Switch) looks like a switch for the whole device: if so set "role": "switch" with no gang.'],
   ['a scene button', [[1, 'SCENE_2', 'enum', {range: ['press']}]],
     'DP 1 (SCENE_2) looks like the scene button of gang 2: if so set "role": "scene", "gang": 2.'],
   ['a backlight', [[101, 'backlight_switch']], 'DP 101 (backlight_switch) looks like the backlight: if so set "role": "backlight".'],
@@ -299,6 +300,22 @@ test('asks one question for the DPs of one kind, naming them all', () => {
   ]);
   assert.ok(datapoints.every((dp) => ROLE_FIELDS.every((field) => dp[field] === undefined)));
 });
+
+const MASTER = (id) =>
+  `DP ${id} (switch) looks like a switch for the whole device: if so set "role": "switch" with no gang. ` +
+  'A master switch beside gang switches usually stays without a role (it then appears as its own on/off entity).';
+const GANGS = (ids) =>
+  `DPs ${ids} (switch_1, switch_2) look like the switches of gangs 1, 2: if so set "role": "switch" on each, ` +
+  'with "gang": 1, 2 in that order.';
+
+for (const [order, rows, expected] of [
+  ['before', [[13, 'switch'], [24, 'switch_1'], [25, 'switch_2']], [MASTER(13), GANGS('24-25')]],
+  ['after', [[1, 'switch_1'], [2, 'switch_2'], [13, 'switch']], [GANGS('1-2'), MASTER(13)]],
+]) {
+  test(`asks about a master switch on its own, with its DP ${order} the gang switches`, () => {
+    assert.deepEqual(importExport(model(...rows), 'json').questions, expected);
+  });
+}
 
 test('asks nothing where no role is likely', () => {
   const rows = [[1, 'countdown_1', 'value'], [2, 'child_lock'], [3, 'switch_mode', 'enum', {range: ['a']}],

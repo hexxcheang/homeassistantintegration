@@ -21,7 +21,7 @@ const OLD = [
   dp(1, 'switch_1'), dp(2, 'mode', {type: 'enum', range: ['a', 'b']}), dp(3, 'gone'), dp(4, 'level', value()),
   dp(103, 'name_1', string),
 ];
-// DP 1 and 103 stay, DP 2 changes type, DP 3 goes, DP 4 changes range and DP 5 is new.
+// DP 1 and 103 stay, DP 2 changes type, DP 3 goes, DP 4 changes range only and DP 5 is new.
 const NEW = [
   dp(1, 'switch_1'), dp(2, 'mode', {type: 'bool'}), dp(4, 'level', value({max: 50})), dp(5, 'switch_2'),
   dp(103, 'name_1', string),
@@ -61,18 +61,19 @@ test('without --force it refuses, and says what --force does', async () => {
   const kit = await imported();
   const file = await kit.write('new.json', NEW);
   await assert.rejects(importFile(file, {model: 'demo', root: kit.root}), {
-    message: /already exists\. Add --force to import the new export into it: role, gang, property, encoding, maxLength, maxUnit and hand-edited names are kept for every DP whose id, code, type and range are unchanged/,
+    message: /already exists\. Add --force to import the new export into it: role, gang, property, encoding, maxLength, maxUnit and hand-edited names are kept for every DP whose id, code and type are unchanged; a changed range or values list is taken from the new export/,
   });
 });
 
-test('keeps the hand work of unchanged DPs, drops it for changed ones, and says what changed', async () => {
+test('keeps the hand work of DPs with the same code and type, drops it for changed ones, and says what changed', async () => {
   const kit = await imported();
   await kit.edit(answerAll);
   const {changes, questions} = await kit.again(NEW, {zigbeeModel: 'TS0601', manufacturers: ['_TZE200_abc']});
   assert.deepEqual(changes, [
     'DPs added: 5 (switch_2).',
     'DPs removed: 3 (gone).',
-    'DPs whose code, type or range changed, so their hand-set fields are dropped: 2 (mode), 4 (level).',
+    'DPs whose code or type changed, so their hand-set fields are dropped: 2 (mode).',
+    'DP 4 (level): max 100 → 50.',
   ]);
   const {datapoints, openQuestions} = await kit.spec();
   const byId = Object.fromEntries(datapoints.map((each) => [each.id, each]));
@@ -80,7 +81,10 @@ test('keeps the hand work of unchanged DPs, drops it for changed ones, and says 
   assert.deepEqual(byId[1], {id: 1, code: 'switch_1', name: 'Ceiling', type: 'bool', access: 'rw', role: 'switch', gang: 1});
   assert.deepEqual(byId[103], {id: 103, code: 'name_1', name: 'name_1', type: 'string', access: 'rw', ...LABEL});
   assert.deepEqual(byId[2], {id: 2, code: 'mode', name: 'mode', type: 'bool', access: 'rw'});
-  assert.deepEqual(byId[4], {id: 4, code: 'level', name: 'level', type: 'value', access: 'rw', min: 0, max: 50, scale: 0, unit: ''});
+  assert.deepEqual(byId[4], {
+    id: 4, code: 'level', name: 'Brightness', type: 'value', access: 'rw', min: 0, max: 50, scale: 0, unit: '',
+    property: 'brightness',
+  });
   // Only the new switch is asked about: what was answered stays answered.
   assert.deepEqual(openQuestions, ['DP 5 (switch_2) looks like the switch of gang 2: if so set "role": "switch", "gang": 2.']);
   assert.deepEqual(questions, openQuestions);
@@ -92,6 +96,8 @@ test('a changed DP gets its question again', async () => {
     delete spec.openQuestions;
     byId[9].role = 'power';
   });
+  await kit.again([dp(1, 'switch_1'), dp(9, 'cur_power', {type: 'enum', range: ['a']})]);
+  await kit.edit((spec) => { delete spec.openQuestions; });
   await kit.again([dp(1, 'switch_1'), dp(9, 'cur_power', value({max: 500}))]);
   const spec = await kit.spec();
   assert.equal(spec.datapoints[1].role, undefined);
@@ -142,7 +148,8 @@ test('the newer export may be saved over the kept raw copy', async () => {
   await importFile(raw, {model: 'demo', root: kit.root, force: true});
   const byId = Object.fromEntries((await kit.spec()).datapoints.map((each) => [each.id, each]));
   assert.equal(byId[1].role, 'switch');
-  assert.equal(byId[4].property, undefined);
+  assert.equal(byId[4].property, 'brightness');
+  assert.equal(byId[4].max, 50);
 });
 
 test('keeps the top-level fields unless the command line gives them', async () => {
@@ -203,4 +210,74 @@ test('a new DP is asked about with its answered brothers in mind', async () => {
   assert.deepEqual((await kit.spec()).openQuestions, [
     'DP 20 (mode_3) looks like one setting per gang: if so set "property": "mode", "gang": 3.',
   ]);
+});
+
+test('a raised maximum keeps the property and the name, and the run prints the change', async () => {
+  const countdown = (max) => [dp(9, 'countdown_1', value({max}))];
+  const kit = await imported(countdown(100));
+  await kit.edit((spec, byId) => {
+    delete spec.openQuestions;
+    Object.assign(byId[9], {property: 'countdown', name: 'Timer'});
+  });
+  const file = await kit.write('new.json', countdown(200));
+  const {stdout} = await promisify(execFile)(process.execPath, [CLI, file, '--model', 'demo', '--force', '--out', kit.root]);
+  assert.match(stdout, /^DP 9 \(countdown_1\): max 100 → 200\.$/m);
+  assert.doesNotMatch(stdout, /dropped|Ask the developer: DP/);
+  const [kept] = (await kit.spec()).datapoints;
+  assert.deepEqual([kept.property, kept.name, kept.max], ['countdown', 'Timer', 200]);
+});
+
+test("the export's own new range and values win over a hand correction, and are printed", async () => {
+  const list = (max, range) => [dp(1, 'level', value({max})), dp(2, 'way', {type: 'enum', range})];
+  const kit = await imported(list(100, ['a', 'b']));
+  await kit.edit((spec, byId) => {
+    byId[1].max = 90;
+    byId[2].values = ['left', 'right'];
+  });
+  const {changes} = await kit.again(list(200, ['a', 'b', 'c']));
+  assert.deepEqual(changes, ['DP 1 (level): max 100 → 200.', 'DP 2 (way): values [a, b] → [a, b, c].']);
+  const [level, way] = (await kit.spec()).datapoints;
+  assert.equal(level.max, 200);
+  assert.deepEqual(way.values, ['a', 'b', 'c']);
+});
+
+test('a scale the newer export no longer gives stays as the spec has it', async () => {
+  const kit = await imported([dp(1, 'temp', value({scale: 1}))]);
+  const {changes} = await kit.again([dp(1, 'temp', {type: 'value', min: 0, max: 100, unit: ''})]);
+  assert.deepEqual(changes, ['No DP was added, removed or changed.']);
+  assert.equal((await kit.spec()).datapoints[0].scale, 1);
+});
+
+test('writes nothing when the kept cover role no longer fits the new values', async () => {
+  const control = (range) => [dp(1, 'control', {type: 'enum', range})];
+  const kit = await imported(control(['open', 'stop', 'close']));
+  await kit.edit((spec, byId) => {
+    delete spec.openQuestions;
+    byId[1].role = 'cover_control';
+  });
+  const before = await readFile(kit.file, 'utf8');
+  await assert.rejects(kit.again(control(['open', 'close'])), /open, stop and close/);
+  assert.equal(await readFile(kit.file, 'utf8'), before);
+});
+
+const HEADER = 'id,code,name,type,access,min,max,scale,unit,values,role,gang,property,encoding,maxLength,maxUnit';
+
+test('role, gang and property all come from the spec or all from the newer export', async () => {
+  const root = (await imported([dp(1, 'a')])).root;
+  const file = join(root, 'export.csv');
+  const load = async (cells) => {
+    await writeFile(file, `${HEADER}\n5,thing,,bool,rw,,,,,,${cells},,,\n`);
+    await importFile(file, {model: 'sheet', root, force: true});
+    const [{role, gang, property}] = JSON.parse(await readFile(join(root, 'datapoints', 'sheet.json'), 'utf8')).datapoints;
+    return {role, gang, property};
+  };
+  await load(',1,mode');
+  // Nothing was edited by hand, so the newer export decides all three.
+  assert.deepEqual(await load('switch,2,'), {role: 'switch', gang: 2, property: undefined});
+  const specFile = join(root, 'datapoints', 'sheet.json');
+  const spec = JSON.parse(await readFile(specFile, 'utf8'));
+  spec.datapoints[0].gang = 3;
+  await writeFile(specFile, JSON.stringify(spec));
+  // One of the three was edited by hand, so the spec keeps all three.
+  assert.deepEqual(await load(',4,other'), {role: 'switch', gang: 3, property: undefined});
 });

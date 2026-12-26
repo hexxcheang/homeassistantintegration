@@ -5,7 +5,36 @@ Copy this page to docs/devices/<model>.md and fill in every <...>.
 - Keep the first line only for an example-… model. For a real device, delete it.
 - Keep "Status: unverified". Only a person who has done the whole hardware checklist changes it, to
   "Status: verified". An example-… page can never say verified.
-- Do not write the table under "## Datapoints
+- Do not write the table by hand. It is the output of npm run --silent docs-table -- --model <model>,
+  which needs a built converter. Paste it again whenever the spec changes.
+- A model whose spec has "reuse" keeps the section "Upstream device" and drops "Datapoints" and
+  "Not yet supported". Every other model does the opposite.
+- Delete this comment, and every line that does not apply to the device.
+-->
+
+# <model>: <name>
+
+Status: unverified
+
+## What it is
+
+<One or two sentences: the kind of device, how many gangs, what it measures or moves.>
+
+## Fingerprint
+
+- zigbeeModel: `<zigbeeModel>`
+- manufacturerName: `<manufacturerName>`
+- <If the spec has "fingerprintPlaceholder": true, say: "This is a placeholder fingerprint. It will not
+  match a real device until the real zigbeeModel and manufacturerName are put into the spec.">
+
+## Upstream device
+
+<Only for a model whose spec has "reuse":> zigbee-herdsman-converters already supports this device under
+another brand. The converter republishes that definition as a Maxsen device and changes nothing else in it.
+
+<the output of npm run --silent docs-table -- --model <model>>
+
+## Datapoints
 
 <the output of npm run --silent docs-table -- --model <model>>
 

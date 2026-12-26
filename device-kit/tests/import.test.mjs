@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {cp, mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
@@ -229,8 +229,8 @@ test('does not overwrite a spec without force', async () => {
   const first = await readFile(file, 'utf8');
   await assert.rejects(importFile(fixture('things-model.json'), {model: 'demo', name: 'New', root}), /--force/);
   assert.equal(await readFile(file, 'utf8'), first);
-  assert.deepEqual(await filesIn(root), ['datapoints', 'datapoints/demo.json', 'datapoints/raw', 'datapoints/raw/demo.csv']
-    .map((path) => join(...path.split('/'))));
+  assert.deepEqual(await filesIn(root), ['datapoints', 'datapoints/demo.json', 'datapoints/raw', 'datapoints/raw/demo.csv',
+    'src', 'src/devices', 'src/devices/demo.mjs'].map((path) => join(...path.split('/'))));
   await importFile(fixture('things-model.json'), {model: 'demo', name: 'New', root, force: true});
   assert.equal(JSON.parse(await readFile(file, 'utf8')).name, 'New');
 });
@@ -351,6 +351,36 @@ test('the command line prints what it wrote and what to ask', async () => {
   ));
   const spec = JSON.parse(await readFile(join(root, 'datapoints', 'demo.json'), 'utf8'));
   assert.deepEqual(spec.manufacturerNames, ['_TZE200_a', '_TZE200_b']);
+});
+
+test('writes the source file when there is none, says so, and never overwrites one', async () => {
+  const root = await kitRoot();
+  const file = join(root, 'src', 'devices', 'demo.mjs');
+  const args = [fixture('template.csv'), '--model', 'demo', '--name', "Bob's switch", '--out', root];
+  assert.ok((await run(...args)).stdout.includes(`Wrote ${file}, which builds the device from its spec.\n`));
+  assert.equal(
+    await readFile(file, 'utf8'),
+    "import spec from '../../datapoints/demo.json' with {type: 'json'};\n" +
+      "import {defineTuyaDevice} from '../lib/define.mjs';\n\n" +
+      "export default defineTuyaDevice(spec, {description: 'Bob\\'s switch'});\n",
+  );
+
+  await writeFile(file, '// mine\n');
+  const {stdout} = await run(...args, '--force');
+  assert.ok(stdout.includes(`Kept ${file} as it is.\n`));
+  assert.equal(await readFile(file, 'utf8'), '// mine\n');
+});
+
+test('the source file an import writes builds', async () => {
+  const root = await kitRoot();
+  await run(fixture('template.csv'), '--model', 'demo', '--out', root);
+  const specFile = join(root, 'datapoints', 'demo.json');
+  const {openQuestions, ...spec} = JSON.parse(await readFile(specFile, 'utf8'));
+  await writeFile(specFile, JSON.stringify(spec));
+  await cp(fileURLToPath(new URL('../src/lib', import.meta.url)), join(root, 'src', 'lib'), {recursive: true});
+  const build = fileURLToPath(new URL('../scripts/build.mjs', import.meta.url));
+  const {stdout} = await promisify(execFile)(process.execPath, [build, '--root', root]);
+  assert.equal(stdout, 'Wrote converters/demo.mjs\n');
 });
 
 test('the command line fails with plain sentences and no stack trace', async () => {

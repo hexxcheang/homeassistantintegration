@@ -1,7 +1,7 @@
 // Turns a raw DP export into datapoints/<model>.json. It never invents a role, a label encoding or a
 // label length: what an export cannot say becomes a question for the developer.
 import {copyFile, mkdir, readFile, stat, writeFile} from 'node:fs/promises';
-import {extname, join, resolve} from 'node:path';
+import {dirname, extname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {datapointProblems, modelNameProblem, SpecError, validateSpec} from '../src/lib/spec.mjs';
@@ -294,7 +294,8 @@ function fingerprint(old, zigbeeModel, manufacturers) {
 }
 
 /**
- * Writes datapoints/<model>.json and keeps the raw export beside it. With `force`, the export goes into
+ * Writes datapoints/<model>.json, keeps the raw export beside it, and starts src/devices/<model>.mjs when
+ * there is none. With `force`, the export goes into
  * the spec that is there, keeping the developer's work. Nothing is written unless both the export and
  * the resulting spec are sound.
  */
@@ -354,7 +355,26 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
   await mkdir(join(root, 'datapoints', 'raw'), {recursive: true});
   if (resolve(rawFile) !== resolve(rawCopy)) await copyFile(rawFile, rawCopy);
   await writeFile(specFile, `${JSON.stringify(spec, null, 2)}\n`);
-  return {specFile, rawCopy, questions, openQuestions, changes: old ? merged.changes : []};
+  const sourceFile = join(root, 'src', 'devices', `${model}.mjs`);
+  const sourceWritten = await writeSource(sourceFile, spec);
+  return {specFile, rawCopy, sourceFile, sourceWritten, questions, openQuestions, changes: old ? merged.changes : []};
+}
+
+/** Writes the source file that builds the spec, unless there is one. Returns whether it did. */
+async function writeSource(sourceFile, {model, name}) {
+  const description = name.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('\n', '\\n');
+  const text =
+    `import spec from '../../datapoints/${model}.json' with {type: 'json'};\n` +
+    "import {defineTuyaDevice} from '../lib/define.mjs';\n\n" +
+    `export default defineTuyaDevice(spec, {description: '${description}'});\n`;
+  await mkdir(dirname(sourceFile), {recursive: true});
+  try {
+    await writeFile(sourceFile, text, {flag: 'wx'});
+    return true;
+  } catch (error) {
+    if (error.code === 'EEXIST') return false;
+    throw error;
+  }
 }
 
 const USAGE =
@@ -385,7 +405,7 @@ async function main(args) {
 
   // npm runs scripts from the kit's folder; a path the developer typed is relative to where they were.
   const from = process.env.npm_lifecycle_event === 'import' ? process.env.INIT_CWD : undefined;
-  const {specFile, rawCopy, questions, openQuestions, changes} = await importFile(resolve(from ?? process.cwd(), positionals[0]), {
+  const {specFile, rawCopy, sourceFile, sourceWritten, questions, openQuestions, changes} = await importFile(resolve(from ?? process.cwd(), positionals[0]), {
     model: values.model,
     name: values.name,
     zigbeeModel: values['zigbee-model'],
@@ -394,6 +414,7 @@ async function main(args) {
     root: values.out ? resolve(values.out) : KIT_ROOT,
   });
   console.log(`Wrote ${specFile}\nKept the raw export as ${rawCopy}`);
+  console.log(sourceWritten ? `Wrote ${sourceFile}, which builds the device from its spec.` : `Kept ${sourceFile} as it is.`);
   for (const change of changes) console.log(change);
   for (const question of questions) console.log(`Ask the developer: ${question}`);
   if (openQuestions.length) {

@@ -16,9 +16,8 @@ You get a **Home** item in the Home Assistant sidebar, and a dashboard card for 
 - [HACS](https://hacs.xyz) installed in that Home Assistant.
 - A home from the Maxsen Planner: a pairing code, or a home file (see *Add the integration*).
 
-The planner's side of the pairing (the **Home Assistant** button in a project) comes with the
-planner change hexxcheang/maxsen-planner#25. Until that is merged and deployed, pairing does not
-work; use a home file instead.
+The planner's side of the pairing is the **Home Assistant** button in a project's top bar. If a
+planner does not show it yet, it is running an older version; use a home file instead.
 
 ## Install with HACS
 

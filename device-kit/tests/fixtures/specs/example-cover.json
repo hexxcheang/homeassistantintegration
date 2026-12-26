@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "model": "example-cover",
+  "name": "Example curtain motor",
+  "fictional": true,
+  "tuyaProductId": null,
+  "zigbeeModel": "TS0601",
+  "manufacturerNames": ["_TZE200_maxsenex_c"],
+  "fingerprintPlaceholder": false,
+  "datapoints": [
+    {"id": 1, "code": "control", "name": "Control", "type": "enum", "access": "rw", "values": ["open", "stop", "close"], "role": "cover_control"},
+    {"id": 2, "code": "percent_state", "name": "Position", "type": "value", "access": "ro", "min": 0, "max": 100, "scale": 0, "unit": "%", "role": "cover_position"},
+    {"id": 3, "code": "percent_control", "name": "Target", "type": "value", "access": "rw", "min": 0, "max": 100, "scale": 0, "unit": "%", "role": "cover_position"}
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "model": "example-screen",
+  "name": "Example 2-gang screen switch",
+  "fictional": true,
+  "tuyaProductId": null,
+  "zigbeeModel": "TS0601",
+  "manufacturerNames": ["_TZE200_maxsenex_a"],
+  "fingerprintPlaceholder": false,
+  "datapoints": [
+    {"id": 1, "code": "scene_1", "name": "Scene 1", "type": "enum", "access": "ro", "values": ["press"], "role": "scene", "gang": 1},
+    {"id": 2, "code": "scene_2", "name": "Scene 2", "type": "bool", "access": "ro", "role": "scene", "gang": 2},
+    {"id": 18, "code": "mode_1", "name": "Mode 1", "type": "enum", "access": "rw", "values": ["switch", "scene"], "gang": 1, "property": "mode"},
+    {"id": 24, "code": "switch_1", "name": "Switch 1", "type": "bool", "access": "rw", "role": "switch", "gang": 1},
+    {"id": 25, "code": "switch_2", "name": "Switch 2", "type": "bool", "access": "rw", "role": "switch", "gang": 2},
+    {"id": 101, "code": "backlight", "name": "Backlight", "type": "bool", "access": "rw", "role": "backlight"},
+    {"id": 103, "code": "name_1", "name": "Name 1", "type": "string", "access": "rw", "role": "label", "gang": 1, "encoding": "utf8-hex4", "maxLength": 6, "maxUnit": "bytes"},
+    {"id": 104, "code": "name_2", "name": "Name 2", "type": "string", "access": "rw", "role": "label", "gang": 2, "encoding": "utf8", "maxLength": 12, "maxUnit": "bytes"},
+    {"id": 107, "code": "scene_name_1", "name": "Scene name 1", "type": "raw", "access": "rw", "role": "scene_label", "gang": 1, "encoding": "utf8-raw", "maxLength": 6, "maxUnit": "chars"},
+    {"id": 111, "code": "icon", "name": "Icon", "type": "raw", "access": "rw", "role": "icon"},
+    {"id": 112, "code": "schedule", "name": "Schedule", "type": "raw", "access": "rw"},
+    {"id": 113, "code": "fault", "name": "Fault", "type": "bitmap", "access": "ro"}
+  ]
+}

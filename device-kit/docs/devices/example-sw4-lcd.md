@@ -6,7 +6,7 @@ Status: unverified
 
 ## What it is
 
-A wall switch with four gangs and a screen. Each gang either switches its own load or works as a scene button, and the screen shows a name for each switch and each scene. A name holds at most 12 bytes of UTF-8: 12 plain Latin letters, or 4 Chinese characters.
+A wall switch with four gangs and a screen. Each gang either switches its own load or works as a scene button. The screen shows a clock, and a name for each switch and each scene. A name holds at most 12 bytes of UTF-8: 12 plain Latin letters, or 4 Chinese characters.
 
 ## Fingerprint
 
@@ -55,9 +55,10 @@ nothing for them.
 2. Restart Zigbee2MQTT.
 3. Turn on "Permit join" and put the device into pairing mode.
 
-Write screen labels one per message: change one label at a time from Home Assistant, and do not put
-several into one MQTT `set` message. The values of a message are sent DP by DP, so a message holding
-several can be partly sent before a too-long label is refused.
+Send one value per message: change one thing at a time from Home Assistant, and do not put several into one
+MQTT `set` message. After a message for several gangs, Zigbee2MQTT shows a wrong state until the device
+reports. The values of a message are sent DP by DP, so a message holding several can be partly sent before
+one of them is refused.
 
 ## Hardware checklist
 
@@ -87,6 +88,7 @@ For a person with the device in hand. Tick a line only after seeing it work.
 - [ ] A name of the longest allowed length, such as "Ruang Tamu 1", shows in full.
 - [ ] A non-Latin name, such as "客厅灯光", shows correctly.
 - [ ] The backlight turns off and on from Home Assistant.
+- [ ] The clock on the screen shows the right time and weekday, also after the switch has been without power.
 - [ ] Each indicator light choice (`status`, `position`, `off`) does what it says.
 
 Only a person who has done every line may change Status to verified.

@@ -172,7 +172,7 @@ const notUpstream = (zigbeeModel) =>
     : `Not in ${LIBRARY}. This is a standard-cluster device (Zigbee model ${zigbeeModel}), which this kit does not ` +
       'define. Report it for manual handling.';
 
-/** The lines that answer for one fingerprint, and whether they keep the device from being built now. */
+/** The lines that answer for one fingerprint, and whether a person has to handle the device. */
 async function answerFor(found, zigbeeModel, manufacturerName) {
   const lines = [];
   const twin = await caseTwin(zigbeeModel, manufacturerName);
@@ -190,23 +190,22 @@ async function answerFor(found, zigbeeModel, manufacturerName) {
       `Already supported upstream as ${found.vendor} ${found.model} (${found.description}). Take the branded-reuse path.`,
     );
   }
-  let stop = false;
+  let byHand = false;
   for (const {model} of upstreamChoices(found)) {
     if (!(await dependsOnName(model))) continue;
-    stop = true;
+    byHand = true;
     lines.push(
       `The library has code that depends on this device being called ${model}; under a Maxsen name that code will ` +
         'not run. Report this device for manual handling.',
     );
   }
   if (twin) {
-    stop = true;
     lines.push(
       `The library has ${twin}, which differs from this device only in letter case. Compare both names with what ` +
         'Zigbee2MQTT shows for the device, and run this check again if one was wrong.',
     );
   }
-  return {text: lines.join('\n'), stop};
+  return {text: lines.join('\n'), byHand};
 }
 
 const dropQuestions = (model) =>
@@ -244,14 +243,14 @@ async function checkSpec(spec) {
     const found = await findUpstream(spec.zigbeeModel, name);
     results.push({name, found, ...(await answerFor(found, spec.zigbeeModel, name))});
   }
-  const [{found, text, stop}] = results;
+  const [{found, text, byHand}] = results;
   if (results.some((each) => each.text !== text)) {
     return [
       ...results.map((each) => `${spec.zigbeeModel} ${each.name}: ${each.text}`),
       `The manufacturer names of ${spec.model} do not lead to one answer. Give each group its own model and spec.`,
     ];
   }
-  if (!found || stop) return [text];
+  if (!found || byHand) return [text];
   if (upstreamChoices(found).some((each) => isChosen(spec, each))) {
     return [
       text,

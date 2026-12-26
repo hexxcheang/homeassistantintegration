@@ -5,7 +5,7 @@ import {dirname, extname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {
-  ALL_DP_MODEL, datapointProblems, modelNameProblem, PLACEHOLDER_MANUFACTURER, SpecError, validateSpec,
+  ALL_DP_MODEL, DATAPOINT_FIELDS, datapointProblems, modelNameProblem, PLACEHOLDER_MANUFACTURER, SpecError, validateSpec,
 } from '../src/lib/spec.mjs';
 import {HAND_FIELDS, mergeDatapoints, stillOpen} from './merge.mjs';
 import {outcomesOf, roleQuestions, ROLES_LINE, valueQuestions} from './questions.mjs';
@@ -19,10 +19,8 @@ const ACCEPTED = [
   '(3) the CSV template templates/datapoints.csv, saved as a .csv file.',
 ].join(' ');
 
-const CSV_COLUMNS = [
-  'id', 'code', 'name', 'type', 'access', 'min', 'max', 'scale', 'step', 'unit', 'values', 'role', 'gang',
-  'property', 'encoding', 'maxLength', 'maxUnit',
-];
+// A row is an export itself, so there is nothing it could differ from.
+const CSV_COLUMNS = DATAPOINT_FIELDS.filter((field) => field !== 'differsFromExport');
 const CSV_NUMBERS = ['id', 'min', 'max', 'scale', 'step', 'gang', 'maxLength'];
 
 const TYPE_NAMES = {

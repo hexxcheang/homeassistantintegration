@@ -15,8 +15,8 @@ device's model name, such as `MX-SW4`: letters, digits, `-`, `_` and `.`, with n
 
 - **Ask, never guess.** A DP's role, its gang, a label's encoding or length, a fingerprint: when the export
   or the developer has not said it, ask. What a similar device does is not an answer.
-- **A green build or test is not an answer either.** Tests compare the converter with the spec. They cannot see
-  a wrong DP number, scale or enum order in the spec itself.
+- **A green build or test is not an answer either.** Tests compare the converter with the spec, and the spec with the raw export.
+  They cannot see a wrong role, label encoding or length, or a mistake in the export itself.
 - **The device stays `unverified`.** Only a person who has done its whole hardware checklist changes that.
 - **This repository is public: do not push, and do not merge.** See step 7.
 - **Stop when a step says stop.** Do not work around it. Leave things as "When you stop or wait" says.
@@ -41,7 +41,7 @@ files, is not a wait. Nothing they told you may live only in the conversation.
 4. **Commit on the device's branch** (step 1), as unfinished:
 
    ```sh
-   git add datapoints/<model>.json datapoints/raw/<model>.* src/devices/<model>.mjs
+   git add datapoints/<model>.json 'datapoints/raw/<model>.*' src/devices/<model>.mjs
    git commit -m "wip(device-kit): <model>, unfinished" -m "Still needed: <what, and from whom>"
    ```
 
@@ -139,10 +139,11 @@ known, do not expect the converter to match the real device.
 It writes three files:
 
 - `datapoints/<model>.json`, the spec, from which everything else is made;
-- a copy of the export in `datapoints/raw/`;
+- a copy of the export in `datapoints/raw/`, in place of any earlier copy;
 - `src/devices/<model>.mjs`, when there is none yet.
 
-It prints its questions as `Ask the developer: …`, and saves those about DPs in the spec under `openQuestions`. Then it
+It prints its questions as `Ask the developer: …`, and saves all but the one about the fingerprint in the spec under
+`openQuestions`. One of them, for every new `TS0601` device, is whether the device shows or uses the time. Then it
 prints one line for each other DP, saying what that will become. **It never decides.** Do not answer yet: step 3 can make
 the questions needless.
 
@@ -160,7 +161,8 @@ reported and keeps this one.
   more): the DP needs another name. Agree one with the developer. Fill the `property` column of the CSV, or change
   that `code` in a copy of the JSON and import the copy. Say in your report that the code was changed.
 - *"already exists"*: the model has a spec. For a newer export, run the command again with `--force`. It keeps what
-  was set by hand for each DP whose id, code and type are unchanged, and prints what changed. Give it the
+  was set by hand for each DP whose id, code and type are unchanged, and prints what changed. An entry in `differsFromExport`
+  stays only while the export still says the same. Give it the
   new file where it is; do not first save it over the copy in `datapoints/raw/`. Tell the developer every change
   it prints, and go through the later steps again.
 
@@ -188,13 +190,13 @@ If it is not known:
 When the fingerprint arrives later, put it into the spec by hand (`zigbeeModel`, `manufacturerNames`, and
 `"fingerprintPlaceholder": false`), and start again from this step.
 
-**"Already supported upstream as …"** If the output also says "The library has code that depends on …" or "The manufacturer
-names … do not lead to one answer", follow that paragraph below and not this one. Otherwise take the **branded-reuse
+**"Already supported upstream as …"** If the output also says "The library has code that depends on …", "… which differs
+from this device only in letter case" or "The manufacturer names … do not lead to one answer", follow that paragraph below first. Otherwise take the **branded-reuse
 path**. Do not write a definition of your own, and skip the DP questions.
 
 - With "Do this next": do exactly what it prints (add `"reuse"` to the spec, replace the source file, delete
   `openQuestions`). Then go to "Build" in step 4.
-- Without it, and with neither of the two lines above: the spec already names this device. If it says to delete `openQuestions`, do that. Then go to "Build" in step 4.
+- Without it, and with none of the lines above: the spec already names this device. If it says to delete `openQuestions`, do that. Then go to "Build" in step 4.
 
 **"has more than one answer for this device".** Which one applies depends on the device's firmware. **Do not choose.**
 
@@ -214,6 +216,12 @@ Do not ship a reuse converter, even where another line says to take the reuse pa
 - *"Write a new definition."*: go on to step 4.
 - *"This is a standard-cluster device …"*: this kit cannot define it. **Stop and report it** to the developer for manual
   handling. Do not write a definition.
+- *"under this name."*: follow the next paragraph.
+
+**"… which differs from this device only in letter case".** One of the two names is probably mistyped. Ask the developer to compare
+both with what Zigbee2MQTT shows, and wait. If the spec was wrong, correct it and run the check again. If the spec is right as it
+is, the rest of the output stands. Where it says "Not in … under this name", go on to step 4 for a `TS0601` device; for any
+other, stop and report it for manual handling.
 
 **"The manufacturer names … do not lead to one answer".** They are different devices inside. Ask the developer for a
 model name for each group, and add each as its own device. Wait until you have them.
@@ -238,6 +246,8 @@ model name for each group, and add each as its own device. Wait until you have t
 What the fields mean:
 
 - `scale` is the number of decimal places: with `"scale": 1`, a reported 1234 is 123.4.
+- `step` is the distance between two allowed numbers, in the export's own numbers, before scaling: with scale 1, a step of 5 is 0.5.
+  It comes from the export. A set between two steps is refused.
 - `values` of an enum are in Tuya's number order: the first is 0. Never sort them.
 - `gang` counts from 1. A switch with one gang needs none.
 - `role` is what the DP does. Without one, a DP becomes a plain switch, number, choice or text named by its code, or
@@ -246,6 +256,12 @@ What the fields mean:
   An icon takes no `gang`. If the developer says which gang it belongs to, write that on the docs page only.
 - `label` is the text the screen shows for a gang's switch; `scene_label` is the text it shows for that gang's scene
   button, on devices that have scene buttons.
+- `timeSync` stands at the top of the spec, not in a DP. It says how the device is answered when it asks for the time: `"1970"`,
+  `"2000"` or `"off"`. When the device uses the time and nobody knows which year is right, take `"1970"`, tell the developer so, and
+  keep the clock line in the hardware checklist: only the device can show it.
+- `differsFromExport` holds the reason for each field in which a DP differs from its export on purpose; see below.
+
+`README.md` has every field and role in tables.
 
 **Labels.** Three fields can come only from the device's maker or from a test on the device:
 
@@ -260,9 +276,18 @@ A `maxlen` in the export is Tuya's limit for the DP, not proof of what the scree
 
 ### Compare the spec with the export
 
-Tests cannot find a wrong number here, so you must. Take the raw export and the spec side by side, and go through them DP by
-DP: `id`, `code`, `type`, `access`, `min`, `max`, `scale`, `unit`, and `values` in their order. Every difference must
-be one the developer told you to make. Say in your report that you did this, and list the differences.
+The device's test (step 5) does this for you. It reads the copy in `datapoints/raw/` and compares every DP's `id`, `code`, `type`,
+`access`, `min`, `max`, `scale`, `step`, `unit`, and `values` in their order. It fails, and names the DP and the field, when they differ.
+A scale or unit that the importer asked for is not compared, because the export does not give it.
+
+- **Correct the spec** when a difference is a mistake.
+- **Declare it** only when the developer told you to make it, in that DP, with their reason in a sentence:
+  `"differsFromExport": {"max": "the device takes no more than 90"}`. Never declare a difference to get a test to pass.
+- **Without a raw export** the test fails. For a spec written by hand, ask the developer to fill in `templates/datapoints.csv`, and
+  save it in `datapoints/raw/` under the name `<model>`.
+
+The label encoding is the one thing in the frames that this comparison does not cover, because no export says it. It needs an exact case
+worked out by hand (step 5) and the hardware checklist.
 
 On the reuse path there are no DPs to compare. Compare the features instead, in step 6.
 
@@ -273,7 +298,8 @@ npm run build -- --model <model>
 ```
 
 It writes `converters/<model>.mjs`, after proving that the file loads on its own. Never edit that file. A warning about a
-placeholder fingerprint is expected while the spec has one.
+placeholder fingerprint is expected while the spec has one. A warning that the Zigbee model is not `TS0601` means that this kit
+does not define the device: go back to step 3, unless the developer has confirmed that its every feature is a Tuya DP.
 
 **When it fails**, nothing was written:
 
@@ -289,7 +315,8 @@ anything to it.
 
 ## Step 5: Write the tests
 
-Create `tests/<model>.test.mjs`. `deviceSuite` checks what every device must do. Add your own cases with exact values:
+Create `tests/<model>.test.mjs`. `deviceSuite` checks what every device must do, compares the spec with the raw export, and reads
+the docs page. Add your own cases with exact values:
 
 | For each | Pin |
 | --- | --- |
@@ -368,9 +395,12 @@ delete the first line ("Fictional example"). Then:
   with its number and code.
 - With a placeholder fingerprint, keep the paragraph under "Fingerprint" that starts with "Placeholder.", without its "Assumed"
   sentence when the Zigbee model was given. Otherwise delete the paragraph.
-- For a device with labels, keep the paragraph that says to write screen labels one per message.
+- For a device with more than one gang, or with labels, keep the paragraph that says to send one value per message. A message with
+  the values of several gangs sends the right frames, but Zigbee2MQTT then publishes a wrong state key.
 - Give the hardware checklist one line for each thing a person can see or do: each gang, each label, the longest label, a
-  non-Latin label, each sensor, each setting. Leave every box empty.
+  non-Latin label, each sensor, each setting, and the clock when `timeSync` is `"1970"` or `"2000"`. Leave every box empty, and keep the
+  sentence after the list.
+- Leave no `<…>` and no comment of the template on the page: the test fails while there is one.
 - On the reuse path, compare the table with the export. Tell the developer about every feature the export has and the table
   lacks. Do not add one yourself.
 
@@ -391,7 +421,7 @@ You are on the branch from step 1.
 
 ```sh
 git branch --show-current
-git add datapoints/<model>.json datapoints/raw/<model>.* src/devices/<model>.mjs converters/<model>.mjs \
+git add datapoints/<model>.json 'datapoints/raw/<model>.*' src/devices/<model>.mjs converters/<model>.mjs \
   tests/<model>.test.mjs docs/devices/<model>.md
 git status --short
 git commit -m "feat(device-kit): add <model>, unverified"
@@ -425,8 +455,8 @@ Tell the developer, in plain words:
 
 1. **What was made**: the model, its path (new definition or branded reuse), the branch and the files.
 2. **That it is unverified**: it has passed tests on a computer and has never run on a device.
-3. **What you compared**: the spec with the raw export, line by line, and every difference.
-4. **What you were told**, and by whom: the roles, the label encoding and length, the fingerprint.
+3. **What was compared**: the test compared the spec with the raw export. List every difference in `differsFromExport`, with its reason.
+4. **What you were told**, and by whom: the roles, the label encoding and length, whether it uses the time, the fingerprint.
 5. **What is open**: DPs not yet supported, and anything you could not confirm. With a placeholder fingerprint, say:
    - only when the Zigbee model was not given: the device is assumed to be an all-DP (`TS0601`) device, which is not
      confirmed;

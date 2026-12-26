@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {readdir, readFile} from 'node:fs/promises';
 import {test} from 'node:test';
+import {
+  ACCESS, DATAPOINT_FIELDS, LABEL_ENCODINGS, MAX_UNITS, ROLE_TYPES, ROLES, SPEC_FIELDS, TIME_SYNCS, TYPES,
+} from '../src/lib/spec.mjs';
 
 const KIT = new URL('../', import.meta.url);
 const REPOSITORY = new URL('../', KIT);
 const read = (path, base = KIT) => readFile(new URL(path, base), 'utf8');
 
-const {scripts, devDependencies} = JSON.parse(await read('package.json'));
+const {scripts, config, devDependencies} = JSON.parse(await read('package.json'));
 
 const SKILL = '.claude/skills/add-maxsen-device/SKILL.md';
 // `from` holds the folders a document's paths start at. The skill and the README run in the kit's folder,
@@ -50,7 +53,7 @@ function pathsIn(text) {
 for (const {file, from} of DOCUMENTS) {
   test(`${file}: every npm script it names is in package.json`, async () => {
     const text = await read(file, REPOSITORY);
-    const named = [...text.matchAll(/npm run (?:--silent )?([\w-]+)/g)].map((match) => match[1]);
+    const named = [...text.matchAll(/npm run (?:--silent )?([\w-]+(?::[\w-]+)?)/g)].map((match) => match[1]);
     assert.deepEqual(named.filter((name) => !Object.hasOwn(scripts, name)), []);
   });
 
@@ -66,6 +69,47 @@ test('the README names the pinned library version, and no other', async () => {
   const versions = [...text.matchAll(/zigbee-herdsman-converters`?\s+\**(\d+\.\d+\.\d+)/g)].map((match) => match[1]);
   assert.ok(versions.length, 'the README does not say which version is pinned');
   assert.deepEqual([...new Set(versions)], [devDependencies['zigbee-herdsman-converters']]);
+});
+
+test('the README names one version of Zigbee2MQTT, the one that npm run test:z2m installs', async () => {
+  const versions = [...(await read('README.md')).matchAll(/Zigbee2MQTT\s+(\d+\.\d+\.\d+)/g)].map((match) => match[1]);
+  assert.ok(versions.length, 'the README does not say which version is used');
+  assert.deepEqual([...new Set(versions)], [config.zigbee2mqtt]);
+});
+
+/** The rows of the first table under a heading of the README, as cells. */
+async function tableUnder(heading) {
+  const section = (await read('README.md')).split(`\n### ${heading}\n`)[1]?.split(/^##/m)[0];
+  assert.ok(section, `the README has no section "### ${heading}"`);
+  const rows = section.split('\n').filter((line) => line.startsWith('| `'));
+  return rows.map((row) => row.split(/(?<!\\)\|/).slice(1, -1).map((cell) => cell.trim()));
+}
+const inCode = (text) => [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+
+test('the README explains every field, role and choice that the kit knows, and no other', async () => {
+  const [top, fields, roles] = await Promise.all(['The device', 'Each datapoint', 'The roles'].map(tableUnder));
+  assert.deepEqual(top.map(([name]) => inCode(name)[0]), SPEC_FIELDS);
+  assert.deepEqual(fields.map(([name]) => inCode(name)[0]), DATAPOINT_FIELDS);
+  assert.deepEqual(roles.map(([name]) => inCode(name)[0]), ROLES);
+  for (const [role, types] of roles) {
+    const name = inCode(role)[0];
+    if (Object.hasOwn(ROLE_TYPES, name)) assert.deepEqual(inCode(types), ROLE_TYPES[name], name);
+  }
+  const rows = new Map([...top, ...fields].map(([name, text]) => [inCode(name)[0], inCode(text)]));
+  const choices = {type: TYPES, access: ACCESS, encoding: LABEL_ENCODINGS, maxUnit: MAX_UNITS, timeSync: TIME_SYNCS.map((each) => `"${each}"`)};
+  for (const [field, values] of Object.entries(choices)) {
+    assert.deepEqual(rows.get(field).filter((each) => values.includes(each)), values, field);
+  }
+});
+
+test('the CSV template has every field of a datapoint that an export can give, and no spec has a field it does not explain', async () => {
+  const header = (await read('templates/datapoints.csv')).trim().split(',');
+  assert.deepEqual(header, DATAPOINT_FIELDS.filter((field) => field !== 'differsFromExport'));
+  for (const name of (await readdir(new URL('datapoints/', KIT))).filter((file) => file.endsWith('.json'))) {
+    const {datapoints = [], ...top} = JSON.parse(await read(`datapoints/${name}`));
+    assert.deepEqual(Object.keys(top).filter((field) => !SPEC_FIELDS.includes(field)), [], name);
+    for (const dp of datapoints) assert.deepEqual(Object.keys(dp).filter((field) => !DATAPOINT_FIELDS.includes(field)), [], name);
+  }
 });
 
 test('the skill can be found, and keeps its three promises', async () => {

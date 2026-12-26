@@ -43,6 +43,11 @@ test('the template says what a placeholder fingerprint assumes, and what to do a
   ), fingerprint);
 });
 
+test('the template has a clock line for a device that uses the time', () => {
+  const checklist = visible.split('## Hardware checklist')[1].replaceAll('\n', ' ');
+  assert.match(checklist, /- \[ \] <For a spec with "timeSync" set to "1970" or "2000":> The clock/);
+});
+
 test('the template ends with the closing sentence of the checklist', () => {
   assert.ok(visible.endsWith(`\n${CLOSING_SENTENCE}\n`));
 });

@@ -9,6 +9,7 @@ Copy this page to docs/devices/<model>.md and fill in every <...>.
   which needs a built converter. Paste it again whenever the spec changes.
 - A model whose spec has "reuse" keeps the section "Upstream device" and drops "Datapoints" and
   "Not yet supported". Every other model does the opposite.
+- npm test fails while a <...> or this comment is left, or when the hardware checklist has no box or lacks its last sentence.
 - Delete this comment, and every line that does not apply to the device.
 -->
 
@@ -56,9 +57,10 @@ nothing for them.
 2. Restart Zigbee2MQTT.
 3. Turn on "Permit join" and put the device into pairing mode.
 
-<For a device with screen labels:> Write screen labels one per message: change one label at a time from
-Home Assistant, and do not put several into one MQTT `set` message. The values of a message are sent DP
-by DP, so a message holding several can be partly sent before a too-long label is refused.
+<For a device with more than one gang, or with screen labels:> Send one value per message: change one thing at a
+time from Home Assistant, and do not put several into one MQTT `set` message. After a message for several
+gangs, Zigbee2MQTT shows a wrong state until the device reports. The values of a message are sent DP by DP, so a
+message holding several can be partly sent before one of them is refused.
 
 ## Hardware checklist
 
@@ -72,6 +74,8 @@ For a person with the device in hand. Tick a line only after seeing it work.
 - [ ] <A non-Latin label shows correctly.>
 - [ ] <The backlight can be changed.>
 - [ ] <Each sensor value is plausible. One line per sensor.>
+- [ ] <For a spec with "timeSync" set to "1970" or "2000":> The clock on the device shows the right time and weekday, also after
+  the device has been without power.
 - [ ] <One line for every other feature.>
 
 Only a person who has done every line may change Status to verified.

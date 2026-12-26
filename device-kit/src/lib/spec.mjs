@@ -1,5 +1,15 @@
 // The normalized DP spec (datapoints/<model>.json) and its checker.
 
+/** The fields of a spec, and of each entry of its "datapoints". The README explains them, and a test compares the two. */
+export const SPEC_FIELDS = [
+  'schema', 'model', 'name', 'fictional', 'tuyaProductId', 'zigbeeModel', 'manufacturerNames', 'fingerprintPlaceholder',
+  'timeSync', 'openQuestions', 'reuse', 'datapoints',
+];
+export const DATAPOINT_FIELDS = [
+  'id', 'code', 'name', 'type', 'access', 'min', 'max', 'scale', 'step', 'unit', 'values', 'role', 'gang', 'property',
+  'encoding', 'maxLength', 'maxUnit', 'differsFromExport',
+];
+
 export const TYPES = ['bool', 'value', 'enum', 'string', 'raw', 'bitmap'];
 export const ACCESS = ['ro', 'wo', 'rw'];
 export const ROLES = [
@@ -13,12 +23,12 @@ export const TIME_SYNCS = ['1970', '2000', 'off'];
 /** What a DP's "differsFromExport" may name: the fields that an export gives. */
 export const COMPARED_FIELDS = ['id', 'code', 'type', 'access', 'min', 'max', 'scale', 'step', 'unit', 'values'];
 
-const MAX_UNITS = ['bytes', 'chars'];
+export const MAX_UNITS = ['bytes', 'chars'];
 const LABEL_ROLES = ['label', 'scene_label'];
 const GANG_REQUIRED = ['label', 'scene_label', 'scene'];
 const GANG_ALLOWED = ['switch', ...GANG_REQUIRED];
 // The DP types a role can be made from. Labels depend on their encoding; a scene or an icon takes any type.
-const ROLE_TYPES = {
+export const ROLE_TYPES = {
   switch: ['bool'],
   backlight: ['bool', 'value'],
   power: ['value'],

@@ -362,11 +362,10 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
 
 /** Writes the source file that builds the spec, unless there is one. Returns whether it did. */
 async function writeSource(sourceFile, {model, name}) {
-  const description = name.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('\n', '\\n');
   const text =
     `import spec from '../../datapoints/${model}.json' with {type: 'json'};\n` +
     "import {defineTuyaDevice} from '../lib/define.mjs';\n\n" +
-    `export default defineTuyaDevice(spec, {description: '${description}'});\n`;
+    `export default defineTuyaDevice(spec, {description: ${JSON.stringify(name)}});\n`;
   await mkdir(dirname(sourceFile), {recursive: true});
   try {
     await writeFile(sourceFile, text, {flag: 'wx'});

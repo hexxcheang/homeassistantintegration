@@ -379,7 +379,7 @@ test('writes the source file when there is none, says so, and never overwrites o
     await readFile(file, 'utf8'),
     "import spec from '../../datapoints/demo.json' with {type: 'json'};\n" +
       "import {defineTuyaDevice} from '../lib/define.mjs';\n\n" +
-      "export default defineTuyaDevice(spec, {description: 'Bob\\'s switch'});\n",
+      "export default defineTuyaDevice(spec, {description: \"Bob's switch\"});\n",
   );
 
   await writeFile(file, '// mine\n');
@@ -390,7 +390,8 @@ test('writes the source file when there is none, says so, and never overwrites o
 
 test('the source file an import writes builds', async () => {
   const root = await kitRoot();
-  await run(fixture('template.csv'), '--model', 'demo', '--out', root);
+  // Every character that would end or break a string in the source.
+  await run(fixture('template.csv'), '--model', 'demo', '--name', 'A "b" \'c\' \\ \r\n${d}', '--out', root);
   const specFile = join(root, 'datapoints', 'demo.json');
   const {openQuestions, ...spec} = JSON.parse(await readFile(specFile, 'utf8'));
   await writeFile(specFile, JSON.stringify(spec));

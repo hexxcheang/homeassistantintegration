@@ -38,6 +38,21 @@ jobs:
       - run: git diff --exit-code custom_components/maxsen/frontend
         working-directory: .
 
+  device-kit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: device-kit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: device-kit/package-lock.json
+      - run: npm ci
+      - run: npm test
+
   hassfest:
     runs-on: ubuntu-latest
     steps:

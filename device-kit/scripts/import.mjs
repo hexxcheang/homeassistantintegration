@@ -1,10 +1,11 @@
 // Turns a raw DP export into datapoints/<model>.json. It never invents a role, a label encoding or a
 // label length: what an export cannot say becomes a question for the developer.
-import {access, copyFile, mkdir, readFile, writeFile} from 'node:fs/promises';
+import {copyFile, mkdir, readFile, stat, writeFile} from 'node:fs/promises';
 import {extname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {datapointProblems, modelNameProblem, SpecError, validateSpec} from '../src/lib/spec.mjs';
+import {HAND_FIELDS, mergeDatapoints, stillOpen} from './merge.mjs';
 import {roleQuestions, ROLES_LINE, valueQuestions} from './questions.mjs';
 
 const KIT_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -225,11 +226,77 @@ export function importExport(text, kind) {
   return {datapoints, questions: [...notes, ...valueQuestions(gaps), ...roleQuestions(datapoints, maxlens)]};
 }
 
-const exists = (file) => access(file).then(() => true, () => false);
+/** The spec that is already there, or null. */
+async function oldSpec(specFile, force) {
+  const text = await readFile(specFile, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (text === null) return null;
+  if (!force) {
+    throw new SpecError(
+      [
+        `${specFile} already exists. Add --force to import the new export into it: ${HAND_FIELDS.join(', ')} ` +
+          'and hand-edited names are kept for every DP whose id, code, type and range are unchanged, ' +
+          'and the run lists what changed.',
+      ],
+      'The import',
+    );
+  }
+  let spec;
+  try {
+    spec = JSON.parse(text);
+  } catch {
+    spec = null;
+  }
+  if (!Array.isArray(spec?.datapoints) || !spec.datapoints.every((dp) => typeof dp === 'object' && dp !== null)) {
+    throw new SpecError(
+      [`${specFile} cannot be read as a spec, so its hand-set fields cannot be carried over. Correct it, or delete it to start again.`],
+      'The import',
+    );
+  }
+  return spec;
+}
 
 /**
- * Writes datapoints/<model>.json and keeps the raw export beside it. Nothing is written unless both
- * the export and the resulting spec are sound.
+ * The export the spec was last made from: the newest kept raw copy. It is unknown when the newer export
+ * was saved over that copy.
+ */
+async function earlierExport(root, model, rawFile) {
+  const copies = [];
+  for (const kind of ['json', 'csv']) {
+    const file = join(root, 'datapoints', 'raw', `${model}.${kind}`);
+    const found = await stat(file).catch(() => null);
+    if (found) copies.push({file, kind, time: found.mtimeMs});
+  }
+  const [newest] = copies.sort((a, b) => b.time - a.time);
+  const none = {datapoints: [], notes: []};
+  if (!newest || resolve(newest.file) === resolve(rawFile)) return none;
+  // A copy that no longer reads only means there is nothing to compare with.
+  try {
+    return readExport(await readFile(newest.file, 'utf8'), newest.kind);
+  } catch {
+    return none;
+  }
+}
+
+/** The fingerprint to write: what the command line gives, else what the spec had. */
+function fingerprint(old, zigbeeModel, manufacturers) {
+  const given = Boolean(zigbeeModel) || manufacturers.length > 0;
+  const complete = Boolean(zigbeeModel) && manufacturers.length > 0;
+  let placeholder = !complete;
+  if (old) placeholder = given ? old.fingerprintPlaceholder && !complete : old.fingerprintPlaceholder;
+  return {
+    zigbeeModel: zigbeeModel ?? old?.zigbeeModel ?? 'TS0601',
+    manufacturerNames: manufacturers.length ? manufacturers : (old?.manufacturerNames ?? ['_TZE200_placeholder']),
+    fingerprintPlaceholder: placeholder,
+  };
+}
+
+/**
+ * Writes datapoints/<model>.json and keeps the raw export beside it. With `force`, the export goes into
+ * the spec that is there, keeping the developer's work. Nothing is written unless both the export and
+ * the resulting spec are sound.
  */
 export async function importFile(rawFile, {model, name, zigbeeModel, manufacturers = [], force = false, root = KIT_ROOT}) {
   const modelProblem = modelNameProblem(model);
@@ -240,39 +307,54 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
   const text = await readFile(rawFile, 'utf8').catch(() => {
     throw new SpecError([`Cannot read ${rawFile}. Check the path and try again.`], 'The import');
   });
-  const {datapoints, questions} = importExport(text, extension.slice(1));
+  const {datapoints, notes, gaps, maxlens} = readExport(text, extension.slice(1));
 
+  const specFile = join(root, 'datapoints', `${model}.json`);
+  const old = await oldSpec(specFile, force);
+  let merged = {datapoints, asked: new Set(datapoints.map(({id}) => id)), unchanged: new Set()};
+  let earlier = {datapoints: [], notes: []};
+  if (old) {
+    earlier = await earlierExport(root, model, rawFile);
+    merged = mergeDatapoints(old.datapoints, datapoints, earlier.datapoints, gaps);
+  }
+  const {kept, askAgain} = stillOpen(old?.openQuestions ?? [], merged.unchanged, {notes, prevNotes: earlier.notes});
+  const wanted = ({id}) => merged.asked.has(id) || askAgain.has(id);
+  const openQuestions = [
+    ...new Set([
+      ...kept,
+      ...valueQuestions(gaps.filter(({dp}) => wanted(dp))),
+      ...roleQuestions(merged.datapoints, maxlens, wanted),
+    ]),
+  ];
+
+  const print = fingerprint(old, zigbeeModel, manufacturers);
   // The fingerprint question is not saved: "fingerprintPlaceholder" already records it.
-  const openQuestions = [...questions];
-  const placeholder = !zigbeeModel || manufacturers.length === 0;
-  if (placeholder) {
+  const questions = [...openQuestions];
+  if (print.fingerprintPlaceholder) {
     questions.push(
       `What are the zigbeeModel and manufacturerName of ${model}? Zigbee2MQTT shows both when the device joins. ` +
         'Until both are given, the spec has a placeholder fingerprint and may not match the real device.',
     );
   }
+
+  const {openQuestions: _, datapoints: __, ...top} = old ?? {};
   const spec = validateSpec({
+    ...top,
     schema: 1,
     model,
-    name: name ?? model,
+    name: name ?? old?.name ?? model,
     fictional: model.startsWith('example-'),
-    tuyaProductId: null,
-    zigbeeModel: zigbeeModel ?? 'TS0601',
-    manufacturerNames: manufacturers.length ? manufacturers : ['_TZE200_placeholder'],
-    fingerprintPlaceholder: placeholder,
+    tuyaProductId: old?.tuyaProductId ?? null,
+    ...print,
     ...(openQuestions.length && {openQuestions}),
-    datapoints,
+    datapoints: merged.datapoints,
   });
 
-  const specFile = join(root, 'datapoints', `${model}.json`);
-  if (!force && (await exists(specFile))) {
-    throw new SpecError([`${specFile} already exists. Add --force to replace it, and any roles added to it by hand.`], 'The import');
-  }
   const rawCopy = join(root, 'datapoints', 'raw', `${model}${extension}`);
   await mkdir(join(root, 'datapoints', 'raw'), {recursive: true});
   if (resolve(rawFile) !== resolve(rawCopy)) await copyFile(rawFile, rawCopy);
   await writeFile(specFile, `${JSON.stringify(spec, null, 2)}\n`);
-  return {specFile, rawCopy, questions, openQuestions};
+  return {specFile, rawCopy, questions, openQuestions, changes: old ? merged.changes : []};
 }
 
 const USAGE =
@@ -303,7 +385,7 @@ async function main(args) {
 
   // npm runs scripts from the kit's folder; a path the developer typed is relative to where they were.
   const from = process.env.npm_lifecycle_event === 'import' ? process.env.INIT_CWD : undefined;
-  const {specFile, rawCopy, questions, openQuestions} = await importFile(resolve(from ?? process.cwd(), positionals[0]), {
+  const {specFile, rawCopy, questions, openQuestions, changes} = await importFile(resolve(from ?? process.cwd(), positionals[0]), {
     model: values.model,
     name: values.name,
     zigbeeModel: values['zigbee-model'],
@@ -312,6 +394,7 @@ async function main(args) {
     root: values.out ? resolve(values.out) : KIT_ROOT,
   });
   console.log(`Wrote ${specFile}\nKept the raw export as ${rawCopy}`);
+  for (const change of changes) console.log(change);
   for (const question of questions) console.log(`Ask the developer: ${question}`);
   if (openQuestions.length) {
     console.log(

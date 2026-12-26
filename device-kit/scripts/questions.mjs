@@ -23,6 +23,15 @@ function codeList(codes) {
   return run ? `${codes[0]}..${codes.at(-1)}` : codes.join(', ');
 }
 
+/** The DP ids a question of the importer starts with; a developer's own note has none. */
+export function idsAsked(question) {
+  const list = question.match(/^DPs? ([\d, -]+) \(/)?.[1] ?? '';
+  return list.split(', ').filter(Boolean).flatMap((part) => {
+    const [from, to = from] = part.split('-').map(Number);
+    return Array.from({length: to - from + 1}, (_, i) => from + i);
+  });
+}
+
 const subject = (dps) =>
   `${dps.length > 1 ? 'DPs' : 'DP'} ${idList(dps.map(({id}) => id))} (${codeList(dps.map(({code}) => code))})`;
 
@@ -126,13 +135,14 @@ const BY_PREFIX = ['switch', 'label', 'scene', 'per_gang'];
 export function roleQuestions(datapoints, maxlens, wanted = () => true) {
   // A DP that already says what it is, as a CSV row can, is not asked about.
   const open = datapoints.filter(({role, gang, property}) => role === undefined && gang === undefined && property === undefined);
-  const prefixes = open.map(({code}) => numbered(code)).filter(({gang}) => gang);
+  // Answered DPs still count: a new mode_3 belongs with mode_1 and mode_2.
+  const prefixes = datapoints.map(({code}) => numbered(code)).filter(({gang}) => gang);
   const entries = open.map((dp) => {
     const {prefix, gang} = numbered(dp.code);
     const hasSiblings = prefixes.filter((other) => other.prefix === prefix).length > 1;
     return {dp, prefix, gang, kind: looksLike(dp, hasSiblings)};
   });
-  const switches = entries.filter(({kind}) => kind === 'switch').length;
+  const switches = datapoints.filter(({type, code}) => type === 'bool' && numbered(code).prefix === 'switch').length;
   const asked = entries.filter(({kind, dp}) => kind && wanted(dp));
   const key = ({kind, prefix, dp}) => {
     if (kind === 'reading') return dp.code.toLowerCase();

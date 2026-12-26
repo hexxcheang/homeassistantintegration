@@ -170,20 +170,14 @@ export async function set(definition, device, values) {
 
 let sequence = 0;
 
-/** Delivers one Tuya report carrying `dps` and returns the state Zigbee2MQTT would publish. */
-export async function report(definition, device, dps) {
-  const dpValues = dps.map(({dp, datatype, data}) => {
-    if (!(datatype in DATATYPE_IDS)) {
-      throw new Error(`DP ${dp} has the unknown datatype '${datatype}'. Use one of: ${Object.keys(DATATYPE_IDS).join(', ')}.`);
-    }
-    return {dp, datatype: DATATYPE_IDS[datatype], data: Buffer.from(data)};
-  });
+/** Hands one message of the Tuya cluster to the definition and returns the state Zigbee2MQTT would publish. */
+async function deliver(definition, device, type, data) {
   // ZHC drops a message whose sequence number it has just seen.
   sequence += 1;
   const message = {
-    type: 'commandDataReport',
+    type,
     cluster: 'manuSpecificTuya',
-    data: {seq: sequence, dpValues},
+    data: {seq: sequence, ...data},
     device,
     endpoint: device.endpoints[0],
     linkquality: 255,
@@ -206,6 +200,25 @@ export async function report(definition, device, dps) {
   }
   publish(converted);
   return state;
+}
+
+/** Delivers the device's request for the time and returns the commands it gets back. */
+export async function requestTime(definition, device) {
+  const {calls} = device.endpoints[0];
+  const before = calls.length;
+  await deliver(definition, device, 'commandMcuSyncTime', {payloadSize: 1});
+  return calls.slice(before);
+}
+
+/** Delivers one Tuya report carrying `dps` and returns the state Zigbee2MQTT would publish. */
+export async function report(definition, device, dps) {
+  const dpValues = dps.map(({dp, datatype, data}) => {
+    if (!(datatype in DATATYPE_IDS)) {
+      throw new Error(`DP ${dp} has the unknown datatype '${datatype}'. Use one of: ${Object.keys(DATATYPE_IDS).join(', ')}.`);
+    }
+    return {dp, datatype: DATATYPE_IDS[datatype], data: Buffer.from(data)};
+  });
+  return deliver(definition, device, 'commandDataReport', {dpValues});
 }
 
 function int32(n) {

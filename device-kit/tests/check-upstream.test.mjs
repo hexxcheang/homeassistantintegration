@@ -48,6 +48,25 @@ test('a fingerprint sold under another brand gives that brand', async () => {
   for (const property of ['state', 'power', 'energy']) assert.ok(exposes.includes(property), exposes.join(', '));
 });
 
+const CASE_HINT = (name) =>
+  `The library has ${name}, which differs from this device only in letter case. Compare both names with what ` +
+  'Zigbee2MQTT shows for the device, and run this check again if one was wrong.\n';
+
+test('a name that differs from a library name only in letter case is pointed out', async () => {
+  const none = 'Not in zigbee-herdsman-converters 26.139.0 under this name.\n';
+  for (const args of [['TS0601', '_tze284_ATUJ3I0W'], ['ts0601', '_TZE284_atuj3i0w']]) {
+    assert.deepEqual(await run(...args), {code: 0, stdout: none + CASE_HINT('TS0601 _TZE284_atuj3i0w'), stderr: ''});
+  }
+  const root = await kit({manufacturerNames: ['_TZE284_ATUJ3I0W']});
+  assert.equal((await run('--model', 'demo', '--root', root)).stdout, none + CASE_HINT('TS0601 _TZE284_atuj3i0w'));
+
+  // Upstream takes any TS011F as a plain plug, so the wrong name finds an answer, but not the right one.
+  const plug = await kit({zigbeeModel: 'TS011F', manufacturerNames: ['_TZ3008_XVFD3NKP']});
+  const {stdout} = await run('--model', 'demo', '--root', plug);
+  assert.ok(stdout.endsWith(CASE_HINT('TS011F _TZ3008_xvfd3nkp')), stdout);
+  assert.doesNotMatch((await run('TS0601', '_TZE284_atuj3i0w')).stdout, /letter case/);
+});
+
 const CHOOSE =
   "Which one applies depends on the device's firmware. " +
   'Pair the device and use the model Zigbee2MQTT shows for it before you choose.\n';

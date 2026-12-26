@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {deviceSuite} from './device-suite.mjs';
-import {frame} from './harness.mjs';
+import {frame, requestTime} from './harness.mjs';
 
 deviceSuite('example-sw4-lcd', ({open}) => {
   test('a label for gang 3 is sent to DP 105 as hex digits', async () => {
@@ -25,5 +25,10 @@ deviceSuite('example-sw4-lcd', ({open}) => {
   test('gang 2 is put into scene mode on DP 19', async () => {
     const {set} = await open();
     assert.deepEqual(await set({mode_l2: 'scene'}), [frame.enum(19, 1)]);
+  });
+
+  test('the screen gets the time when it asks for it', async () => {
+    const {definition, device} = await open();
+    assert.deepEqual((await requestTime(definition, device)).map(({command}) => command), ['mcuSyncTime']);
   });
 });

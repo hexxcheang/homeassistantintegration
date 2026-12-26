@@ -6,7 +6,7 @@ import {parseArgs} from 'node:util';
 import * as zhc from 'zigbee-herdsman-converters';
 import library from 'zigbee-herdsman-converters/package.json' with {type: 'json'};
 import {allowsNames, exposedProperties, isForZigbeeModel, standInDevice} from '../src/lib/reuse.mjs';
-import {modelNameProblem, PLACEHOLDER_MANUFACTURER, validateSpec} from '../src/lib/spec.mjs';
+import {ALL_DP_MODEL, modelNameProblem, PLACEHOLDER_MANUFACTURER, validateSpec} from '../src/lib/spec.mjs';
 
 const KIT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -69,6 +69,10 @@ function conditionText(prints) {
   return [...new Set([...single, ...others])].join('; or ');
 }
 
+/** Every fingerprint of a library definition, those of its white labels included. */
+const fingerprintsOf = ({fingerprint = [], whiteLabel = []}) =>
+  [...fingerprint, ...whiteLabel.flatMap((label) => label.fingerprint ?? [])];
+
 async function lookUp(device) {
   const definition = await zhc.findByDevice(device);
   if (!definition) return null;
@@ -92,10 +96,7 @@ export async function findUpstream(zigbeeModel, manufacturerName) {
   const {default: devices} = await import('zigbee-herdsman-converters/devices/index');
   const prints = devices.default
     .filter((definition) => isForZigbeeModel(definition, zigbeeModel))
-    .flatMap(({fingerprint = [], whiteLabel = []}) => [
-      ...fingerprint,
-      ...whiteLabel.flatMap((label) => label.fingerprint ?? []),
-    ])
+    .flatMap(fingerprintsOf)
     .filter((print) => traitsOf(print).length && allowsNames(print, {zigbeeModel, manufacturerName}));
 
   const others = new Map();
@@ -151,7 +152,18 @@ export async function dependsOnName(model) {
 }
 
 const LIBRARY = `zigbee-herdsman-converters ${library.version}`;
-const ALL_DP_MODEL = 'TS0601';
+
+/** A library fingerprint that is this one but for the letter case, as "<Zigbee model> <manufacturer name>", or null. */
+async function caseTwin(zigbeeModel, manufacturerName) {
+  const {default: devices} = await import('zigbee-herdsman-converters/devices/index');
+  const known = devices.default
+    .flatMap(fingerprintsOf)
+    .filter(({modelID, manufacturerName: name}) => modelID && name)
+    .map(({modelID, manufacturerName: name}) => `${modelID} ${name}`);
+  const wanted = `${zigbeeModel} ${manufacturerName}`;
+  if (known.includes(wanted)) return null;
+  return known.find((each) => each.toLowerCase() === wanted.toLowerCase()) ?? null;
+}
 
 /** A device the library does not have is for this kit only when every feature of it is a Tuya DP. */
 const notUpstream = (zigbeeModel) =>
@@ -160,10 +172,11 @@ const notUpstream = (zigbeeModel) =>
     : `Not in ${LIBRARY}. This is a standard-cluster device (Zigbee model ${zigbeeModel}), which this kit does not ` +
       'define. Report it for manual handling.';
 
-/** The lines that answer for one fingerprint, and whether a person has to handle the device. */
-async function answerFor(found, zigbeeModel) {
+/** The lines that answer for one fingerprint, and whether they keep the device from being built now. */
+async function answerFor(found, zigbeeModel, manufacturerName) {
   const lines = [];
-  if (!found) lines.push(notUpstream(zigbeeModel));
+  const twin = await caseTwin(zigbeeModel, manufacturerName);
+  if (!found) lines.push(twin ? `Not in ${LIBRARY} under this name.` : notUpstream(zigbeeModel));
   else if (found.alternatives) {
     lines.push(
       `${LIBRARY} has more than one answer for this device:`,
@@ -177,16 +190,23 @@ async function answerFor(found, zigbeeModel) {
       `Already supported upstream as ${found.vendor} ${found.model} (${found.description}). Take the branded-reuse path.`,
     );
   }
-  let byHand = false;
+  let stop = false;
   for (const {model} of upstreamChoices(found)) {
     if (!(await dependsOnName(model))) continue;
-    byHand = true;
+    stop = true;
     lines.push(
       `The library has code that depends on this device being called ${model}; under a Maxsen name that code will ` +
         'not run. Report this device for manual handling.',
     );
   }
-  return {text: lines.join('\n'), byHand};
+  if (twin) {
+    stop = true;
+    lines.push(
+      `The library has ${twin}, which differs from this device only in letter case. Compare both names with what ` +
+        'Zigbee2MQTT shows for the device, and run this check again if one was wrong.',
+    );
+  }
+  return {text: lines.join('\n'), stop};
 }
 
 const dropQuestions = (model) =>
@@ -222,16 +242,16 @@ async function checkSpec(spec) {
   const results = [];
   for (const name of spec.manufacturerNames) {
     const found = await findUpstream(spec.zigbeeModel, name);
-    results.push({name, found, ...(await answerFor(found, spec.zigbeeModel))});
+    results.push({name, found, ...(await answerFor(found, spec.zigbeeModel, name))});
   }
-  const [{found, text, byHand}] = results;
+  const [{found, text, stop}] = results;
   if (results.some((each) => each.text !== text)) {
     return [
       ...results.map((each) => `${spec.zigbeeModel} ${each.name}: ${each.text}`),
       `The manufacturer names of ${spec.model} do not lead to one answer. Give each group its own model and spec.`,
     ];
   }
-  if (!found || byHand) return [text];
+  if (!found || stop) return [text];
   if (upstreamChoices(found).some((each) => isChosen(spec, each))) {
     return [
       text,
@@ -269,7 +289,7 @@ async function main(args) {
   quietLibrary();
   if (!values.model) {
     if (positionals[1] === PLACEHOLDER_MANUFACTURER) return refusePlaceholder(positionals.join(' '));
-    console.log((await answerFor(await findUpstream(...positionals), positionals[0])).text);
+    console.log((await answerFor(await findUpstream(...positionals), ...positionals)).text);
     return;
   }
 

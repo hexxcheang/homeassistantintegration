@@ -5,7 +5,7 @@ import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import * as esbuild from 'esbuild';
-import {modelNameProblem, validateSpec} from '../src/lib/spec.mjs';
+import {ALL_DP_MODEL, modelNameProblem, validateSpec} from '../src/lib/spec.mjs';
 import {loadConverterText} from './load-converter.mjs';
 
 const KIT_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -33,6 +33,9 @@ async function readSpec(root, model) {
     spec = JSON.parse(text);
   } catch {
     throw new Error(`${file} is not valid JSON. Correct it and build again.`);
+  }
+  if (typeof spec !== 'object' || spec === null || Array.isArray(spec)) {
+    throw new Error(`${file} does not hold a spec: it must be one JSON object. Correct it and build again.`);
   }
   validateSpec(spec);
   if (spec.model !== model) {
@@ -128,6 +131,12 @@ export async function buildConverters({root = KIT_ROOT, check = false, model: on
       }
       if (spec.fingerprintPlaceholder) {
         warnings.push(`Warning: ${model} has a placeholder fingerprint. Do not expect it to match the real device.`);
+      }
+      if (!spec.reuse && spec.zigbeeModel !== ALL_DP_MODEL) {
+        warnings.push(
+          `Warning: ${model} has Zigbee model ${spec.zigbeeModel}, not ${ALL_DP_MODEL}. This kit defines only all-DP ` +
+            `devices. Run npm run check-upstream -- --model ${model}.`,
+        );
       }
       built.push({file: `converters/${model}.mjs`, text: await bundle(kit, model)});
     } catch (error) {

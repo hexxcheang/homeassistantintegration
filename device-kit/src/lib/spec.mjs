@@ -7,6 +7,8 @@ export const ROLES = [
   'cover_control', 'cover_position', 'icon',
 ];
 export const LABEL_ENCODINGS = ['utf8-hex4', 'utf8', 'utf8-raw'];
+// The year the seconds count from in the answer to a device that asks for the time, or no answer.
+export const TIME_SYNCS = ['1970', '2000', 'off'];
 
 const MAX_UNITS = ['bytes', 'chars'];
 const LABEL_ROLES = ['label', 'scene_label'];
@@ -40,6 +42,8 @@ const RESERVED_PROPERTIES = [
   'scene_store', 'scene_recall', 'scene_add', 'scene_remove', 'scene_remove_all', 'scene_rename',
   'read', 'write', 'command', 'reset', 'zclcommand',
 ];
+/** The Zigbee model of a device whose every feature is a Tuya DP. */
+export const ALL_DP_MODEL = 'TS0601';
 export const PLACEHOLDER_MANUFACTURER = '_TZE200_placeholder';
 const FICTIONAL_PREFIX = '_TZE200_maxsenex';
 
@@ -58,6 +62,8 @@ export class SpecError extends Error {
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isText = (value) => typeof value === 'string' && value.trim() !== '';
+const hasSpace = (text) => /\s/.test(text);
+const spaceProblem = (what, text) => `The ${what} "${text}" has a space in it. Write it exactly as Zigbee2MQTT shows it.`;
 const isCount = (value) => Number.isInteger(value) && value >= 1;
 
 /** Models name files and definitions, so they hold nothing a path could be built from. */
@@ -217,6 +223,7 @@ export function validateSpec(spec) {
     problems.push('Set "tuyaProductId" to the Tuya product id, or null.');
   }
   if (!isText(spec.zigbeeModel)) problems.push('Set "zigbeeModel", for example "TS0601".');
+  else if (hasSpace(spec.zigbeeModel)) problems.push(spaceProblem('Zigbee model', spec.zigbeeModel));
   if (typeof spec.fingerprintPlaceholder !== 'boolean') {
     problems.push('Set "fingerprintPlaceholder" to true or false.');
   }
@@ -225,6 +232,7 @@ export function validateSpec(spec) {
   if (!Array.isArray(names) || names.length === 0 || !names.every(isText)) {
     problems.push('Set "manufacturerNames" to a list with at least one name.');
   } else {
+    problems.push(...names.filter(hasSpace).map((name) => spaceProblem('manufacturer name', name)));
     if (names.includes(PLACEHOLDER_MANUFACTURER) && spec.fingerprintPlaceholder !== true) {
       problems.push(`${PLACEHOLDER_MANUFACTURER} is not a real name. Set "fingerprintPlaceholder" to true.`);
     }
@@ -233,6 +241,10 @@ export function validateSpec(spec) {
     if (mustLookFictional && !names.every((name) => name.startsWith(FICTIONAL_PREFIX))) {
       problems.push(`This spec is fictional, so every manufacturer name must start with ${FICTIONAL_PREFIX}.`);
     }
+  }
+
+  if (spec.timeSync !== undefined && !TIME_SYNCS.includes(spec.timeSync)) {
+    problems.push('Set "timeSync" to "1970", "2000" or "off", or remove it.');
   }
 
   const {openQuestions = []} = spec;

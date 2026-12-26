@@ -34,6 +34,10 @@ function problemsFrom(source, kind = 'json') {
   assert.fail('The export was accepted.');
 }
 
+const TIME_QUESTION =
+  'Does the device show or use the time (a clock, a schedule)? If so set "timeSync" to "1970" (as upstream M8Pro) or ' +
+  '"2000"; which one is right shows on the device, so the hardware checklist must check the clock. If not, set "timeSync": "off".';
+
 const FOUR = [
   {id: 19, code: 'cur_power', name: 'cur_power', type: 'value', access: 'ro', min: 0, max: 50000, scale: 1, step: 1, unit: 'W'},
   {id: 24, code: 'switch_1', name: 'switch_1', type: 'bool', access: 'rw'},
@@ -201,7 +205,7 @@ test('writes a valid spec and a copy of the raw export', async () => {
   assert.deepEqual(spec.manufacturerNames, ['_TZE200_abc']);
   assert.deepEqual(spec.datapoints, FOUR);
   assert.equal(await readFile(join(root, 'datapoints', 'raw', 'demo.json'), 'utf8'), await text('things-model.json'));
-  assert.deepEqual(questions, fourQuestions(255));
+  assert.deepEqual(questions, [...fourQuestions(255), TIME_QUESTION]);
 });
 
 const NOT_ALL_DP = (zigbeeModel) =>
@@ -239,8 +243,9 @@ test('the question about the Zigbee model stays, goes and comes back with the mo
   assert.equal((await again()).openQuestions, undefined);
   assert.deepEqual((await again({zigbeeModel: 'TS0001'})).openQuestions, [NOT_ALL_DP('TS0001')]);
   const corrected = await again({zigbeeModel: 'TS0601'});
-  assert.equal(corrected.openQuestions, undefined);
-  await edit({...corrected, reuse: {vendor: 'Tuya', model: 'TS0001'}});
+  // An all-DP device after all, so the time is asked about now.
+  assert.deepEqual(corrected.openQuestions, [TIME_QUESTION]);
+  await edit({...corrected, openQuestions: undefined, reuse: {vendor: 'Tuya', model: 'TS0001'}});
   assert.equal((await again({zigbeeModel: 'TS0001'})).openQuestions, undefined);
 });
 
@@ -498,17 +503,30 @@ test('saves the open questions in the spec, without the fingerprint one', async 
   const root = await kitRoot();
   const {questions} = await importFile(fixture('things-model.json'), {model: 'demo', root});
   const spec = validateSpec(JSON.parse(await readFile(join(root, 'datapoints', 'demo.json'), 'utf8')));
-  assert.deepEqual(spec.openQuestions, fourQuestions(255));
+  assert.deepEqual(spec.openQuestions, [...fourQuestions(255), TIME_QUESTION]);
   assert.match(questions.at(-1), /zigbeeModel/);
   assert.equal(spec.fingerprintPlaceholder, true);
 });
 
-test('a spec with nothing to ask has no openQuestions', async () => {
+test('every new all-DP device is asked about the time once, and the answer stays', async () => {
   const root = await kitRoot();
   const file = join(root, 'export.json');
+  const specFile = join(root, 'datapoints', 'demo.json');
   await writeFile(file, model([1, 'child_lock']));
-  await importFile(file, {model: 'demo', root});
-  assert.equal('openQuestions' in JSON.parse(await readFile(join(root, 'datapoints', 'demo.json'), 'utf8')), false);
+  const again = async () => {
+    await importFile(file, {model: 'demo', root, force: true});
+    return JSON.parse(await readFile(specFile, 'utf8'));
+  };
+  const spec = await again();
+  assert.deepEqual(spec.openQuestions, [TIME_QUESTION]);
+  assert.deepEqual((await again()).openQuestions, [TIME_QUESTION]);
+  const {openQuestions, ...answered} = spec;
+  for (const timeSync of ['1970', undefined]) {
+    await writeFile(specFile, JSON.stringify({...answered, timeSync}));
+    const after = await again();
+    assert.equal('openQuestions' in after, false);
+    assert.equal(after.timeSync, timeSync);
+  }
 });
 
 const run = (...args) => promisify(execFile)(process.execPath, [CLI, ...args]);

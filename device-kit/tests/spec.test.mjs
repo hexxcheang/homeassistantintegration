@@ -104,12 +104,21 @@ const faults = [
     s.manufacturerNames = ['_TZE200_placeholder'];
   }, 'fingerprintPlaceholder'],
   ['no datapoints', (s) => (s.datapoints = []), 'no datapoints'],
+  ['an unknown timeSync', (s) => (s.timeSync = 1970), 'Set "timeSync" to "1970", "2000" or "off", or remove it.'],
+  ['a manufacturer name with a space', (s) => (s.manufacturerNames = ['_TZE200_maxsenex1 ']),
+    'The manufacturer name "_TZE200_maxsenex1 " has a space in it. Write it exactly as Zigbee2MQTT shows it.'],
+  ['a Zigbee model with a space', (s) => (s.zigbeeModel = 'TS 0601'),
+    'The Zigbee model "TS 0601" has a space in it. Write it exactly as Zigbee2MQTT shows it.'],
   ['the wrong schema number', (s) => (s.schema = 2), 'schema'],
 ];
 
 for (const [title, change, text] of faults) {
   test(`refuses ${title}`, () => assertProblem(change, text));
 }
+
+test('timeSync is one of three words, or absent', () => {
+  for (const timeSync of ['1970', '2000', 'off']) assert.equal(validateSpec({...example(), timeSync}).timeSync, timeSync);
+});
 
 test('several DPs may be icons, one for each gang', () => {
   const spec = example();

@@ -34,7 +34,7 @@ export function defineTuyaDevice(spec, options = {}) {
     vendor: 'Maxsen',
     description: options.description ?? spec.name,
     extend: [
-      tuya.modernExtend.tuyaBase({dp: true}),
+      tuya.modernExtend.tuyaBase({dp: true, timeStart: spec.timeSync ?? 'off'}),
       ...(Object.keys(endpoints).length ? [m.deviceEndpoints({endpoints})] : []),
       ...(options.extend ?? []),
     ],

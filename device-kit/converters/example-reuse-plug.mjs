@@ -39,6 +39,7 @@ var ROLES = [
   "icon"
 ];
 var LABEL_ENCODINGS = ["utf8-hex4", "utf8", "utf8-raw"];
+var TIME_SYNCS = ["1970", "2000", "off"];
 var MAX_UNITS = ["bytes", "chars"];
 var LABEL_ROLES = ["label", "scene_label"];
 var GANG_REQUIRED = ["label", "scene_label", "scene"];
@@ -94,6 +95,8 @@ ${problems.map((problem) => `- ${problem}`).join("\n")}`);
 };
 var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var isText = (value) => typeof value === "string" && value.trim() !== "";
+var hasSpace = (text) => /\s/.test(text);
+var spaceProblem = (what, text) => `The ${what} "${text}" has a space in it. Write it exactly as Zigbee2MQTT shows it.`;
 var isCount = (value) => Number.isInteger(value) && value >= 1;
 function modelNameProblem(model) {
   if (typeof model === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) return null;
@@ -219,6 +222,7 @@ function validateSpec(spec) {
     problems.push('Set "tuyaProductId" to the Tuya product id, or null.');
   }
   if (!isText(spec.zigbeeModel)) problems.push('Set "zigbeeModel", for example "TS0601".');
+  else if (hasSpace(spec.zigbeeModel)) problems.push(spaceProblem("Zigbee model", spec.zigbeeModel));
   if (typeof spec.fingerprintPlaceholder !== "boolean") {
     problems.push('Set "fingerprintPlaceholder" to true or false.');
   }
@@ -226,6 +230,7 @@ function validateSpec(spec) {
   if (!Array.isArray(names) || names.length === 0 || !names.every(isText)) {
     problems.push('Set "manufacturerNames" to a list with at least one name.');
   } else {
+    problems.push(...names.filter(hasSpace).map((name) => spaceProblem("manufacturer name", name)));
     if (names.includes(PLACEHOLDER_MANUFACTURER) && spec.fingerprintPlaceholder !== true) {
       problems.push(`${PLACEHOLDER_MANUFACTURER} is not a real name. Set "fingerprintPlaceholder" to true.`);
     }
@@ -233,6 +238,9 @@ function validateSpec(spec) {
     if (mustLookFictional && !names.every((name) => name.startsWith(FICTIONAL_PREFIX))) {
       problems.push(`This spec is fictional, so every manufacturer name must start with ${FICTIONAL_PREFIX}.`);
     }
+  }
+  if (spec.timeSync !== void 0 && !TIME_SYNCS.includes(spec.timeSync)) {
+    problems.push('Set "timeSync" to "1970", "2000" or "off", or remove it.');
   }
   const { openQuestions = [] } = spec;
   if (!Array.isArray(openQuestions) || !openQuestions.every(isText)) {

@@ -5,7 +5,7 @@ import * as exposes from 'zigbee-herdsman-converters/lib/exposes';
 import {valueConverter} from 'zigbee-herdsman-converters/lib/tuya';
 import {defineTuyaDevice} from '../src/lib/define.mjs';
 import {SpecError} from '../src/lib/spec.mjs';
-import {frame, mockDevice, report, resolve, set, withDefinitions} from './harness.mjs';
+import {frame, mockDevice, report, requestTime, resolve, set, withDefinitions} from './harness.mjs';
 
 const {access: ea, presets: e} = exposes;
 const readSpec = async (model) =>
@@ -171,6 +171,25 @@ test('a plug exposes scaled limits, units and access', () => {
     voltage: {...measurement, name: 'voltage', unit: 'V'},
   });
   assert.equal(meter.definition.endpoint, undefined);
+});
+
+test('a device that asks for the time gets it as timeSync says, and no answer without it', async () => {
+  const spec = await readSpec('example-meter');
+  const ask = async (timeSync) => {
+    const {definition, device} = await open({...spec, ...(timeSync && {timeSync})});
+    return requestTime(definition, device);
+  };
+  const now = Date.now() / 1000;
+  const from2000 = now - Date.UTC(2000, 0, 1) / 1000;
+  for (const [timeSync, expected] of [['1970', now], ['2000', from2000]]) {
+    const [{command, payload}, ...others] = await ask(timeSync);
+    assert.equal(command, 'mcuSyncTime');
+    assert.equal(others.length, 0);
+    const bytes = Buffer.from(payload.payload);
+    assert.ok(Math.abs(bytes.readUInt32BE(0) - expected) < 60, `${timeSync}: ${bytes.readUInt32BE(0)}`);
+    assert.equal(bytes.readUInt32BE(0) - bytes.readUInt32BE(4), new Date().getTimezoneOffset() * 60);
+  }
+  for (const timeSync of ['off', undefined]) assert.deepEqual(await ask(timeSync), []);
 });
 
 test('a cover exposes only what its DPs can do', async () => {

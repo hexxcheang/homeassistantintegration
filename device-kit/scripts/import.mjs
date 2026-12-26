@@ -4,7 +4,9 @@ import {copyFile, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {dirname, extname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
-import {datapointProblems, modelNameProblem, PLACEHOLDER_MANUFACTURER, SpecError, validateSpec} from '../src/lib/spec.mjs';
+import {
+  ALL_DP_MODEL, datapointProblems, modelNameProblem, PLACEHOLDER_MANUFACTURER, SpecError, validateSpec,
+} from '../src/lib/spec.mjs';
 import {HAND_FIELDS, mergeDatapoints, stillOpen} from './merge.mjs';
 import {outcomesOf, roleQuestions, ROLES_LINE, valueQuestions} from './questions.mjs';
 
@@ -300,9 +302,6 @@ async function earlierExport(root, model, rawFile) {
   }
 }
 
-// The Zigbee model of a device whose every feature is a Tuya DP.
-const ASSUMED_MODEL = 'TS0601';
-
 const isZigbeeModelQuestion = (question) => /^The Zigbee model \S+ is not TS0601\. /.test(question);
 
 /**
@@ -310,13 +309,26 @@ const isZigbeeModelQuestion = (question) => /^The Zigbee model \S+ is not TS0601
  * another Zigbee model, so the spec is allowed. Once dealt with, the question returns only with a new Zigbee model.
  */
 function zigbeeModelQuestions(model, zigbeeModel, old) {
-  if (zigbeeModel === ASSUMED_MODEL || old?.reuse) return [];
+  if (zigbeeModel === ALL_DP_MODEL || old?.reuse) return [];
   if (old?.zigbeeModel === zigbeeModel && !old.openQuestions?.some(isZigbeeModelQuestion)) return [];
   return [
-    `The Zigbee model ${zigbeeModel} is not ${ASSUMED_MODEL}. This kit defines only devices whose every feature is a Tuya DP. ` +
+    `The Zigbee model ${zigbeeModel} is not ${ALL_DP_MODEL}. This kit defines only devices whose every feature is a Tuya DP. ` +
       `Check upstream with npm run check-upstream -- --model ${model}; if the device is not supported there, report it ` +
       'for manual handling and do not build it.',
   ];
+}
+
+const TIME_QUESTION =
+  'Does the device show or use the time (a clock, a schedule)? If so set "timeSync" to "1970" (as upstream M8Pro) or ' +
+  '"2000"; which one is right shows on the device, so the hardware checklist must check the clock. If not, set "timeSync": "off".';
+
+/**
+ * The question about the time, as a list. No export says it, so every new all-DP device is asked about; a spec
+ * that is there already has the answer, or still has the question.
+ */
+function timeQuestions(zigbeeModel, old) {
+  if (zigbeeModel !== ALL_DP_MODEL || old?.reuse || old?.timeSync !== undefined) return [];
+  return old?.zigbeeModel === ALL_DP_MODEL ? [] : [TIME_QUESTION];
 }
 
 function fingerprintQuestion(model, {zigbeeModel, manufacturerNames}, {assumed}) {
@@ -336,7 +348,7 @@ function fingerprint(old, zigbeeModel, manufacturers) {
   let placeholder = !complete;
   if (old) placeholder = given ? old.fingerprintPlaceholder && !complete : old.fingerprintPlaceholder;
   return {
-    zigbeeModel: zigbeeModel ?? old?.zigbeeModel ?? ASSUMED_MODEL,
+    zigbeeModel: zigbeeModel ?? old?.zigbeeModel ?? ALL_DP_MODEL,
     manufacturerNames: manufacturers.length ? manufacturers : (old?.manufacturerNames ?? [PLACEHOLDER_MANUFACTURER]),
     fingerprintPlaceholder: placeholder,
   };
@@ -373,13 +385,14 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
       ...kept.filter((question) => !isZigbeeModelQuestion(question)),
       ...valueQuestions(gaps.filter(({dp}) => wanted(dp))),
       ...roleQuestions(merged.datapoints, maxlens, wanted),
+      ...timeQuestions(print.zigbeeModel, old),
     ]),
   ];
 
   // The fingerprint question is not saved: "fingerprintPlaceholder" already records it.
   const questions = [...openQuestions];
   if (print.fingerprintPlaceholder) {
-    questions.push(fingerprintQuestion(model, print, {assumed: !zigbeeModel && print.zigbeeModel === ASSUMED_MODEL}));
+    questions.push(fingerprintQuestion(model, print, {assumed: !zigbeeModel && print.zigbeeModel === ALL_DP_MODEL}));
   }
 
   const {openQuestions: _, datapoints: __, ...top} = old ?? {};
@@ -471,7 +484,7 @@ async function main(args) {
   for (const outcome of outcomes) console.log(outcome);
   if (openQuestions.length) {
     console.log(
-      `The questions about the datapoints and the Zigbee model are saved in ${specFile} under "openQuestions". Delete each one once it ` +
+      `The questions about the datapoints, the Zigbee model and the time are saved in ${specFile} under "openQuestions". Delete each one once it ` +
         'is answered, also when the answer is no: npm run build skips the model until then.',
     );
   }

@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {buildConverters} from '../scripts/build.mjs';
 import {frame, loadConverter, mockDevice, resolve, set, withDefinitions} from './harness.mjs';
 import {UNUSABLE} from './fixtures/unusable-datapoints.mjs';
 
@@ -107,6 +108,20 @@ test('a placeholder fingerprint prints a warning', async () => {
   assert.equal(stderr, 'Warning: example-screen has a placeholder fingerprint. Do not expect it to match the real device.\n');
 });
 
+test('a Zigbee model other than TS0601 prints a warning, unless the device is reused', async () => {
+  const root = await kit('example-screen');
+  await editSpec(root, 'example-screen', (spec) => { spec.zigbeeModel = 'TS011F'; });
+  const {code, stderr} = await build(root);
+  assert.equal(code, 0);
+  assert.equal(
+    stderr,
+    'Warning: example-screen has Zigbee model TS011F, not TS0601. This kit defines only all-DP devices. ' +
+      'Run npm run check-upstream -- --model example-screen.\n',
+  );
+  const {warnings} = await buildConverters({check: true, model: 'example-reuse-plug'});
+  assert.deepEqual(warnings, []);
+});
+
 const ask = (...questions) => (spec) => { spec.openQuestions = questions; };
 
 test('a device with open questions is skipped, and the others are built', async () => {
@@ -205,8 +220,9 @@ test('a converter that does not load fails the build, and nothing is written', a
 });
 
 test('an import of any other package fails the build, installed or not, and nothing is written', async () => {
-  // semver is in the kit's node_modules; esbuild would bundle or leave it without a word.
-  for (const name of ['semver', 'not-a-package', 'fs']) {
+  // semver is in the kit's node_modules; esbuild would bundle or leave it without a word. A built-in needs its
+  // node: prefix, and the prefix alone makes nothing a built-in.
+  for (const name of ['semver', 'not-a-package', 'fs', 'node:not-a-module']) {
     const root = await kit('example-meter', 'example-screen');
     await writeFile(join(root, 'src/devices/example-screen.mjs'), source('example-screen', `import used from '${name}';\nexport {used};\n`));
     const {code, stderr} = await build(root);
@@ -222,7 +238,7 @@ test('an import of any other package fails the build, installed or not, and noth
 
 test('a node: built-in and a library path are allowed', async () => {
   const root = await kit('example-screen');
-  const extra = "import 'node:buffer';\nimport 'zigbee-herdsman-converters/lib/utils';\n";
+  const extra = "import 'node:fs';\nimport 'zigbee-herdsman-converters/lib/utils';\n";
   await writeFile(join(root, 'src/devices/example-screen.mjs'), source('example-screen', extra));
   assert.deepEqual(await build(root), {code: 0, stdout: 'Wrote converters/example-screen.mjs\n', stderr: ''});
 });
@@ -232,6 +248,8 @@ test('a source that cannot be built is a plain message', async () => {
     [(root) => writeFile(join(root, 'src/devices/example-screen.mjs'), 'export default ;'), /^src\/devices\/example-screen\.mjs cannot be built: /],
     [(root) => rm(join(root, 'datapoints/example-screen.json')), /^Cannot read datapoints\/example-screen\.json/],
     [(root) => writeFile(join(root, 'datapoints/example-screen.json'), '{'), /^datapoints\/example-screen\.json is not valid JSON/],
+    [(root) => writeFile(join(root, 'datapoints/example-screen.json'), 'null'), /^datapoints\/example-screen\.json does not hold a spec: it must be one JSON object\./],
+    [(root) => writeFile(join(root, 'datapoints/example-screen.json'), '[]'), /^datapoints\/example-screen\.json does not hold a spec/],
     [(root) => editSpec(root, 'example-screen', (spec) => { spec.schema = 2; }), /^The spec for example-screen has 1 problem:/],
     [(root) => editSpec(root, 'example-screen', (spec) => { spec.model = 'example-other'; }), /is for the model example-other/],
     [(root) => writeFile(join(root, 'src/devices/example-screen.mjs'), source('example-meter')), /does not import datapoints\/example-screen\.json/],

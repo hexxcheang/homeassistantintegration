@@ -24,8 +24,9 @@ device's model name, such as `MX-SW4`: letters, digits, `-`, `_` and `.`, with n
 
 ## When you stop or wait
 
-Do this whenever a step says stop, and whenever you end your turn waiting for the developer after the import. Nothing
-they told you may live only in the conversation.
+Do this whenever a step says stop, and whenever you end your turn waiting for the developer after the import, **as long as the
+device is not finished**. It is finished with the last commit in step 7: the question there, how the developer wants to receive the
+files, is not a wait. Nothing they told you may live only in the conversation.
 
 1. **Write every answer into the spec.** When it settles a question, fill in the fields and delete the question. When it
    settles only part of one, the fields would make the spec invalid. Then rewrite the question to hold what is known and
@@ -34,8 +35,9 @@ they told you may live only in the conversation.
 2. **Put everything else that is needed into `openQuestions`, worded as a question.** That includes a device a person must handle:
    `Who will handle this device by hand? The library has code that depends on the name QT06_2.`
    Only a missing fingerprint is not a question there: `"fingerprintPlaceholder": true` records it.
-3. **Run `npm run build`.** It must say `Skipped <model>`, and build the other devices. If it reports a problem in the spec,
-   correct that.
+3. **Run `npm run build`.** With a question open, it must say `Skipped <model>` and build the other devices. With none open, it
+   builds this device too; when the fingerprint is not known it then prints the warning that `<model>` has a placeholder
+   fingerprint. Both are right. If it reports a problem in the spec, correct that.
 4. **Commit on the device's branch** (step 1), as unfinished:
 
    ```sh
@@ -45,7 +47,7 @@ they told you may live only in the conversation.
 
    Add the converter, the test and the docs page too when they exist.
 5. **Tell the developer** what is still needed, who can answer it, and that the unfinished work is on the branch
-   `device/<model>`, not pushed.
+   `device/<model>`, not pushed. In a cloud session, also make the patch of step 7.
 
 If the import failed, there is no spec. Copy the export to `datapoints/raw/` under the name `<model>`, commit that file
 alone, and write the answers you have into the commit message. Never commit an export that holds a secret or
@@ -73,8 +75,12 @@ Ask the developer, in one message, for whatever they have not given you:
 3. **The fingerprint**, if it is known: the `zigbeeModel` (such as `TS0601`) and every `manufacturerName` (such as
    `_TZE200_abcd1234`). Zigbee2MQTT shows both on the device's page once it has joined, as "Zigbee Model" and
    "Zigbee Manufacturer". Maxsen's Tuya developer may know them too.
-4. **For a device with a screen**: how each label is encoded, its longest length, and whether that length counts bytes or
-   characters. Step 4 has the choices for the encoding; put them in your question.
+4. **For a device with a screen**, for each label:
+   - whether it is a `label` or a `scene_label`. `label` is the text the screen shows for a gang's switch; `scene_label` is the text it shows for that gang's scene
+     button, on devices that have scene buttons.
+   - its encoding: each UTF-8 byte written as four hex digits (`utf8-hex4`), plain UTF-8 text (`utf8`), or the UTF-8 bytes in a
+     raw DP (`utf8-raw`);
+   - its longest length, and whether that counts bytes or characters.
 
 You cannot start without 1 and 2. You can start without 3 and 4, and a device can be finished without 3.
 
@@ -97,14 +103,19 @@ git branch --all --list "*device/<model>"
 - **It does not exist**: create it from the repository's default branch, never from another device's branch.
 
   ```sh
-  git symbolic-ref --short refs/remotes/origin/HEAD      # the default branch, such as origin/main
-  git cat-file -e origin/main:device-kit/package.json    # no output: the kit is on it
-  git switch --no-track -c device/<model> origin/main
+  git symbolic-ref --short refs/remotes/origin/HEAD
   ```
 
-  If the first command fails, use the default branch the developer names. If the second fails, the kit is not on the default
-  branch yet: start from the branch you are on with `git switch -c device/<model>`, unless that is itself a `device/`
-  branch. In that case ask which branch holds the kit.
+  This prints the default branch, such as `origin/main`. Put what it prints in place of `<default>` below. If it fails, run
+  `git remote set-head origin -a` and try again. If that fails too, ask the developer which branch the kit lives on, and use that.
+
+  ```sh
+  git cat-file -e <default>:device-kit/package.json    # no output: the kit is on it
+  git switch --no-track -c device/<model> <default>
+  ```
+
+  If `git cat-file` fails, the kit is not on the default branch yet: start from the branch you are on with
+  `git switch -c device/<model>`, unless that is itself a `device/` branch. In that case ask which branch holds the kit.
 
 If `git switch` fails, ask; do not discard anything. Then install what the kit needs:
 
@@ -134,6 +145,10 @@ It writes three files:
 It prints its questions as `Ask the developer: …`, and saves those about DPs in the spec under `openQuestions`. Then it
 prints one line for each other DP, saying what that will become. **It never decides.** Do not answer yet: step 3 can make
 the questions needless.
+
+For a Zigbee model other than `TS0601` it also saves a question that says so. It keeps the build from making a converter that
+cannot work. Step 3 settles it: a device that is supported upstream loses its questions there, and any other is
+reported and keeps this one.
 
 **When it fails**, nothing was written. The message names every problem.
 
@@ -173,12 +188,13 @@ If it is not known:
 When the fingerprint arrives later, put it into the spec by hand (`zigbeeModel`, `manufacturerNames`, and
 `"fingerprintPlaceholder": false`), and start again from this step.
 
-**"Already supported upstream as …"** Take the **branded-reuse path**. Do not write a definition of your own, and skip the DP
-questions.
+**"Already supported upstream as …"** If the output also says "The library has code that depends on …" or "The manufacturer
+names … do not lead to one answer", follow that paragraph below and not this one. Otherwise take the **branded-reuse
+path**. Do not write a definition of your own, and skip the DP questions.
 
 - With "Do this next": do exactly what it prints (add `"reuse"` to the spec, replace the source file, delete
   `openQuestions`). Then go to "Build" in step 4.
-- Without it: the spec already names this device. If it says to delete `openQuestions`, do that. Then go to "Build" in step 4.
+- Without it, and with neither of the two lines above: the spec already names this device. If it says to delete `openQuestions`, do that. Then go to "Build" in step 4.
 
 **"has more than one answer for this device".** Which one applies depends on the device's firmware. **Do not choose.**
 
@@ -208,17 +224,16 @@ model name for each group, and add each as its own device. Wait until you have t
 
 ### Answer the questions (new definition only)
 
-Open the spec. For each entry in `openQuestions`:
-
-1. Put it to the developer in plain words, with the DP's number and code. Ask all of them in one message. Use what
-   they have already told you, and say so.
-2. Put the answer into the DP's fields. The question names the fields.
-3. Delete the question. Do that **only** when it is answered, also when the answer is "no". When none is left, delete
-   `openQuestions`.
-
-Then read the line the import printed for each other DP. "No role fits" only means that the importer does not know the
-code. If you cannot say what the DP does, or it looks like one of the roles the import listed, ask about it too. Tell the
-developer the name it will get, and set `property` if they want another.
+1. **Ask everything in one message**, in plain words, with each DP's number and code:
+   - every entry in `openQuestions`. Use what the developer has already told you, and say so.
+   - every DP for which the import printed "no role fits": what it is, and what it should be called. Ask even when the code looks
+     obvious, such as `temp_current`: the importer only did not know the code, and the name becomes the entity's name
+     in Home Assistant. Say which name it gets if they do not mind.
+2. **Put each answer into the DP's fields.** A question names its fields. Another name for a DP goes into `property`, in small
+   letters with `_` for spaces.
+3. **Give each DP a readable `name`**, such as "Switch 1" or "Room temperature", in place of the raw code. Users see it as
+   the description of labels and of DPs without a role.
+4. **Delete a question only when it is answered**, also when the answer is "no". When none is left, delete `openQuestions`.
 
 What the fields mean:
 
@@ -228,6 +243,9 @@ What the fields mean:
 - `role` is what the DP does. Without one, a DP becomes a plain switch, number, choice or text named by its code, or
   by `property` when that is set.
 - An `icon`, and a `raw` or `bitmap` DP without a role, is not supported yet. Leave it in the spec: the docs page lists it.
+  An icon takes no `gang`. If the developer says which gang it belongs to, write that on the docs page only.
+- `label` is the text the screen shows for a gang's switch; `scene_label` is the text it shows for that gang's scene
+  button, on devices that have scene buttons.
 
 **Labels.** Three fields can come only from the device's maker or from a test on the device:
 
@@ -313,6 +331,7 @@ deviceSuite('<model>', ({open}) => {
 });
 ```
 
+In `utf8-hex4` the hex digits are in small letters, four for each UTF-8 byte: `Hi` is `00480069`, and `ü` is `00c300bc`.
 For the other encodings the expected frame is `frame.string(103, Buffer.from('Dapur', 'utf8').toString('latin1'))` for
 `utf8`, and `frame.raw(103, Buffer.from('Dapur', 'utf8'))` for `utf8-raw`.
 
@@ -345,8 +364,10 @@ delete the first line ("Fictional example"). Then:
 
   If it says it cannot load the converter, run `npm run build -- --model <model>` first. If you just did, run the
   device's test to see why.
-- Under "Not yet supported", list every DP the table calls "not yet supported", as `DP 111 (icon): what it would do`.
-- With a placeholder fingerprint, keep the paragraph under "Fingerprint" that starts with "Placeholder.". Otherwise delete it.
+- Under "Not yet supported", list every DP the table calls "not yet supported", as `DP 111 (icon_1): what it would do`,
+  with its number and code.
+- With a placeholder fingerprint, keep the paragraph under "Fingerprint" that starts with "Placeholder.", without its "Assumed"
+  sentence when the Zigbee model was given. Otherwise delete the paragraph.
 - For a device with labels, keep the paragraph that says to write screen labels one per message.
 - Give the hardware checklist one line for each thing a person can see or do: each gang, each label, the longest label, a
   non-Latin label, each sensor, each setting. Leave every box empty.
@@ -380,9 +401,25 @@ Before you commit, check that only this device's files are staged. For a device 
 "update" instead of "add".
 
 **Do not push, and do not open a pull request or merge**, even if your session normally pushes its work. The repository is
-public, and only the owner decides whether this model's files may be. In a cloud session the branch exists only on that
-session's machine, and is lost when the session ends. Say so, and ask how the developer wants to receive the files before
-they close it.
+public, and only the owner decides whether this model's files may be.
+
+### In a cloud session, hand over a copy
+
+The branch exists only on the machine of the session. In a cloud session it is lost when the session ends. You are in one when
+your session's own instructions say that it runs in a cloud container, or when the working directory is a fresh clone with
+none of the developer's other local branches. If you cannot tell, treat it as one.
+
+Tell the developer, and ask how they want to receive the files. If they do not answer or do not know, make a patch of the
+device's commits, in a folder outside the repository that they can open:
+
+```sh
+git format-patch -o <folder> <default>..device/<model>
+```
+
+`<default>` is the branch you started from in step 1. Name the folder's full path in your summary, say that it is the only copy
+outside the branch, and that `git am` puts it into another clone. Never push the branch as a way to keep it.
+
+### Summary
 
 Tell the developer, in plain words:
 
@@ -390,10 +427,12 @@ Tell the developer, in plain words:
 2. **That it is unverified**: it has passed tests on a computer and has never run on a device.
 3. **What you compared**: the spec with the raw export, line by line, and every difference.
 4. **What you were told**, and by whom: the roles, the label encoding and length, the fingerprint.
-5. **What is open**: DPs not yet supported, and anything you could not confirm. With a placeholder fingerprint, say: the
-   device is assumed to be an all-DP (`TS0601`) device, which is not confirmed; it may already be supported under another
-   brand; and the converter cannot be tried until it is paired and its Zigbee model and manufacturer name are in the spec,
-   checked with `npm run check-upstream -- --model <model>`, and built again.
+5. **What is open**: DPs not yet supported, and anything you could not confirm. With a placeholder fingerprint, say:
+   - only when the Zigbee model was not given: the device is assumed to be an all-DP (`TS0601`) device, which is not
+     confirmed;
+   - always: it may already be supported under another brand, and the converter cannot be tried until the device is paired, its
+     Zigbee model and manufacturer name are in the spec, `npm run check-upstream -- --model <model>` has been run, and the
+     converter is built again.
 6. **What to do next**: install `converters/<model>.mjs` as the docs page says, then do its hardware checklist. Paste
    the checklist into your message. Only a person who has done every line may change the status.
 7. **That the repository is public**: nothing was pushed, and the owner decides whether it may be.

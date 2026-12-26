@@ -48,8 +48,15 @@ The export is copied into this repository, which is public. Remove keys, tokens 
 **2. The fingerprint.** Pair the device with Zigbee2MQTT and open its page. "Zigbee Model" and "Zigbee
 Manufacturer" are the two names. A device that is not supported yet shows them too.
 
-**3. For a device with a screen:** how its labels are encoded, and how long they may be. Only the device's maker, or a
-test on the device, can answer this.
+**3. For a device with a screen:** how its labels are encoded, and how long they may be, in bytes or in characters. Only the
+device's maker, or a test on the device, can answer this. The encodings are:
+
+- `utf8-hex4`: each UTF-8 byte written as four hex digits in small letters. `Hi` is `00480069`, and `ü` is `00c300bc`.
+- `utf8`: plain UTF-8 text.
+- `utf8-raw`: the UTF-8 bytes in a raw DP.
+
+There are two kinds of label. `label` is the text the screen shows for a gang's switch; `scene_label` is the text it shows for that gang's scene
+button, on devices that have scene buttons.
 
 ## Add a device with the assistant
 
@@ -59,7 +66,8 @@ summary and the changes before you use them.
 
 The branch is where the session runs. On your own computer it stays there. **In a cloud session it is lost when the session
 ends**, because it was not pushed. Take the files before you close the session, or have the owner decide first where the files
-of real devices are kept.
+of real devices are kept. If you do not say how you want them, the assistant makes a patch and tells you where it is. `git am`
+puts a patch into another clone of this repository.
 
 You do not need the fingerprint to start. The device is then made with a placeholder, on the assumption that every feature
 is a Tuya DP. If the assistant has to wait for an answer, it commits the unfinished device with what it knows so
@@ -89,11 +97,13 @@ repository's default branch, never from another device's branch, or switch to it
 
    If it does, follow the steps it prints, and go on at step 4. If it lists several answers, pair the device and
    use the one Zigbee2MQTT shows. If it asks for manual handling, stop: the kit cannot do this device. With a placeholder
-   fingerprint it cannot answer yet. Go on, and run it again when the device has been paired.
+   fingerprint it cannot answer yet. For a `TS0601` or unknown Zigbee model go on, and run it again when the device has been
+   paired. For any other Zigbee model, find out the manufacturer name first: the kit defines only devices whose every feature is
+   a DP, and the import saves a question that says so.
 3. **Answer the questions** saved in the spec under `openQuestions`. Fill in the fields each one names, then delete it.
    The build skips a device that still has one, and builds the others.
-   Then compare the spec with the export, line by line: no test can find a
-   wrong DP number, scale or enum order.
+   Give each DP a readable `name`, and a `property` where its entity should be named otherwise than its code. An icon takes no
+   `gang`. Then compare the spec with the export, line by line: no test can find a wrong DP number, scale or enum order.
 4. **Build** the converter, `converters/<model>.mjs`:
 
    ```sh

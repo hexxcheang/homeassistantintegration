@@ -30,6 +30,7 @@ const ELSEWHERE = [
   /^\/v\d\.\d\//, // a Tuya API request
   /^\.venv\b/, // made by each developer
   /^path\/to\//,
+  /^<default>/, // a branch, or commits from it
 ];
 
 /** Every path in a document's code and links. `<model>` stands for any device, so an example takes its place. */

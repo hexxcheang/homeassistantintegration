@@ -16,8 +16,8 @@ const ACCEPTED = [
 ].join(' ');
 
 const CSV_COLUMNS = [
-  'id', 'code', 'name', 'type', 'access', 'min', 'max', 'scale', 'unit', 'values', 'role', 'gang', 'encoding',
-  'maxLength', 'maxUnit',
+  'id', 'code', 'name', 'type', 'access', 'min', 'max', 'scale', 'unit', 'values', 'role', 'gang', 'property',
+  'encoding', 'maxLength', 'maxUnit',
 ];
 const CSV_NUMBERS = ['id', 'min', 'max', 'scale', 'gang', 'maxLength'];
 
@@ -32,7 +32,9 @@ const ACCESS_NAMES = {ro: 'ro', rw: 'rw', wr: 'wo', wo: 'wo'};
 const mapped = (names, name) => (Object.hasOwn(names, name) ? names[name] : name);
 
 /** One datapoint in the spec's key order, without the fields that do not apply to it. */
-function datapoint({id, code, name, type, access, min, max, scale, unit, values, role, gang, encoding, maxLength, maxUnit}) {
+function datapoint(source) {
+  const {id, code, name, type, access, min, max, scale, unit, values} = source;
+  const {role, gang, property, encoding, maxLength, maxUnit} = source;
   const specType = mapped(TYPE_NAMES, type);
   const fields = {
     id,
@@ -40,16 +42,29 @@ function datapoint({id, code, name, type, access, min, max, scale, unit, values,
     name: name || code,
     type: specType,
     access: mapped(ACCESS_NAMES, access),
-    // Tuya leaves out a scale of 0 and an empty unit; limits have no default.
+    // A missing scale or unit is filled so the spec holds together, and asked about; limits have no default.
     ...(specType === 'value' && {min, max, scale: scale ?? 0, unit: unit ?? ''}),
     ...(specType === 'enum' && {values}),
     role,
     gang,
+    property,
     encoding,
     maxLength,
     maxUnit,
   };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+}
+
+/** What to ask about the value DPs an export leaves open. Only the CSV has a unit cell to leave blank. */
+function valueQuestions(sources, {askUnit = false} = {}) {
+  return sources.flatMap(({id, code, type, scale, unit}) => {
+    if (mapped(TYPE_NAMES, type) !== 'value') return [];
+    const dp = `DP ${id} (${code})`;
+    return [
+      scale == null && `${dp} has no scale in the export: is its value shifted by any decimal places?`,
+      askUnit && unit == null && `${dp} has no unit in the export: which unit is it, or does it have none?`,
+    ].filter(Boolean);
+  });
 }
 
 const refuse = (problem) => {
@@ -58,18 +73,18 @@ const refuse = (problem) => {
 
 function fromThingsModel({services}) {
   const all = (kind) => services.flatMap((service) => service?.[kind] ?? []);
-  const rows = all('properties').map((property) => {
+  const sources = all('properties').map((property) => {
     const {type, min, max, scale, unit, range} = property?.typeSpec ?? {};
-    return datapoint({
+    return {
       id: property?.abilityId, code: property?.code, name: property?.name, access: property?.accessMode,
       type, min, max, scale, unit, values: range,
-    });
+    };
   });
   const skipped = [...all('actions'), ...all('events')].map((ability) => `${ability?.code} (${ability?.abilityId})`);
   const questions = skipped.length
     ? [`The export also has actions or events that were not imported: ${skipped.join(', ')}. Does the device need any of them?`]
     : [];
-  return {rows, problems: [], questions};
+  return {rows: sources.map(datapoint), problems: [], questions: [...questions, ...valueQuestions(sources)]};
 }
 
 function fromSpecification({functions = [], status = []}) {
@@ -92,7 +107,7 @@ function fromSpecification({functions = [], status = []}) {
     );
   }
 
-  const rows = entries.map((entry) => {
+  const sources = entries.map((entry) => {
     let values = {};
     try {
       values = JSON.parse(entry.values || '{}') ?? {};
@@ -100,9 +115,9 @@ function fromSpecification({functions = [], status = []}) {
       problems.push(`DP ${entry.id} (${entry.code}) has a "values" field that is not valid JSON. Export it again.`);
     }
     const {min, max, scale, unit, range} = values;
-    return datapoint({...entry, min, max, scale, unit, values: range});
+    return {...entry, min, max, scale, unit, values: range};
   });
-  return {rows, problems, questions: []};
+  return {rows: sources.map(datapoint), problems, questions: valueQuestions(sources)};
 }
 
 function fromJson(text) {
@@ -116,24 +131,28 @@ function fromJson(text) {
     refuse('The file is not valid JSON.');
   }
   if (Array.isArray(data?.services)) return fromThingsModel(data);
-  if (Array.isArray(data?.functions) || Array.isArray(data?.status)) return fromSpecification(data);
+  const lists = [data?.functions, data?.status].filter((list) => list !== undefined);
+  if (lists.length && lists.every(Array.isArray)) return fromSpecification(data);
   return refuse('The JSON is not a shape this importer knows.');
 }
 
-/** Splits CSV text into rows of cells, honouring quoted cells. */
+/**
+ * Splits CSV text into rows of cells. A cell is quoted only when a quote is its first character.
+ * `unclosed` is the number of the row where a quoted cell starts and never ends.
+ */
 function csvRows(text) {
   const rows = [];
   let row = [];
   let cell = '';
-  let quoted = false;
+  let quotedFrom = 0;
   const source = text.replace(/^\uFEFF/, '');
   for (let i = 0; i < source.length; i += 1) {
     const char = source[i];
-    if (quoted) {
+    if (quotedFrom) {
       if (char !== '"') cell += char;
       else if (source[i + 1] === '"') cell += source[(i += 1)];
-      else quoted = false;
-    } else if (char === '"') quoted = true;
+      else quotedFrom = 0;
+    } else if (char === '"' && cell === '') quotedFrom = rows.length + 1;
     else if (char === ',') {
       row.push(cell.trim());
       cell = '';
@@ -144,16 +163,18 @@ function csvRows(text) {
     } else cell += char;
   }
   rows.push([...row, cell.trim()]);
-  return rows;
+  return {rows, unclosed: quotedFrom};
 }
 
 function fromCsv(text) {
-  const [header, ...lines] = csvRows(text);
+  const {rows: [header, ...lines], unclosed} = csvRows(text);
   if (header.join(',') !== CSV_COLUMNS.join(',')) {
     refuse(`The CSV header is not the template's (${CSV_COLUMNS.join(',')}).`);
   }
-  const problems = [];
-  const rows = [];
+  const problems = unclosed
+    ? [`The quoted cell on row ${unclosed} of the CSV is never closed. Add the closing quote.`]
+    : [];
+  const sources = [];
   lines.forEach((cells, index) => {
     if (cells.every((cell) => cell === '')) return;
     if (cells.length !== CSV_COLUMNS.length) {
@@ -173,9 +194,9 @@ function fromCsv(text) {
         return [column, number ? Number(cell) : cell];
       }),
     );
-    rows.push(datapoint(fields));
+    sources.push(fields);
   });
-  return {rows, problems, questions: []};
+  return {rows: sources.map(datapoint), problems, questions: valueQuestions(sources, {askUnit: true})};
 }
 
 /**
@@ -247,7 +268,7 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
 
 const USAGE =
   'Usage: npm run import -- <raw file> --model <model> [--name <text>] [--zigbee-model <id>] ' +
-  '[--manufacturer <name> ...] [--force]';
+  '[--manufacturer <name> ...] [--force] [--out <kit folder>]';
 
 async function main(args) {
   let parsed;

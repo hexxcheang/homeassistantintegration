@@ -39,6 +39,9 @@ const FOUR = [
   {id: 37, code: 'indicator', name: 'indicator', type: 'enum', access: 'rw', values: ['status', 'position', 'off']},
   {id: 103, code: 'name_1', name: 'name_1', type: 'string', access: 'rw'},
 ];
+const HEADER = 'id,code,name,type,access,min,max,scale,unit,values,role,gang,property,encoding,maxLength,maxUnit';
+const csv = (...rows) => [HEADER, ...rows, ''].join('\n');
+const scaleQuestion = (dp) => `${dp} has no scale in the export: is its value shifted by any decimal places?`;
 const LABEL_QUESTION = 'DP 103 (name_1) looks like a screen label: which encoding and maximum length does it use?';
 
 for (const [name, kind] of [['things-model.json', 'json'], ['device-specification.json', 'json'], ['template.csv', 'csv']]) {
@@ -79,9 +82,8 @@ test('says which data model actions and events it leaves out', () => {
 });
 
 test('the CSV reader takes quoted text, a BOM and Windows line ends, and carries roles', () => {
-  const header = 'id,code,name,type,access,min,max,scale,unit,values,role,gang,encoding,maxLength,maxUnit';
-  const row = '103,name_1,"Name, ""left""",string,rw,,,,,,label,1,utf8,12,chars';
-  const {datapoints, questions} = importExport(`\uFEFF${header}\r\n${row}\r\n,,,,,,,,,,,,,,\r\n`, 'csv');
+  const row = '103,name_1,"Name, ""left""",string,rw,,,,,,label,1,,utf8,12,chars';
+  const {datapoints, questions} = importExport(`\uFEFF${HEADER}\r\n${row}\r\n,,,,,,,,,,,,,,,\r\n`, 'csv');
   assert.deepEqual(questions, []);
   assert.deepEqual(datapoints, [{id: 103, code: 'name_1', name: 'Name, "left"', type: 'string', access: 'rw',
     role: 'label', gang: 1, encoding: 'utf8', maxLength: 12, maxUnit: 'chars'}]);
@@ -89,8 +91,59 @@ test('the CSV reader takes quoted text, a BOM and Windows line ends, and carries
 
 test('the blank template has the header the reader expects and no rows', async () => {
   const template = await readFile(new URL('../templates/datapoints.csv', import.meta.url), 'utf8');
-  assert.equal(template.trim(), (await text('template.csv')).split('\n')[0]);
+  assert.equal(template.trim(), HEADER);
+  assert.equal((await text('template.csv')).split('\n')[0], HEADER);
   assert.match(problemsFrom(template, 'csv'), /no datapoints/);
+});
+
+test('asks about a missing scale in a data model', () => {
+  const typeSpec = {type: 'value', min: 0, max: 10};
+  const model = {services: [{properties: [{abilityId: 19, code: 'cur_power', accessMode: 'ro', typeSpec}]}]};
+  const {datapoints, questions} = importExport(JSON.stringify(model), 'json');
+  assert.equal(datapoints[0].scale, 0);
+  assert.deepEqual(questions, [scaleQuestion('DP 19 (cur_power)')]);
+});
+
+test('asks about a missing scale in a device specification', () => {
+  const values = JSON.stringify({min: 0, max: 10, unit: 'W'});
+  const spec = {status: [{dp_id: 19, code: 'cur_power', type: 'Integer', values}]};
+  const {datapoints, questions} = importExport(JSON.stringify(spec), 'json');
+  assert.equal(datapoints[0].scale, 0);
+  assert.deepEqual(questions, [scaleQuestion('DP 19 (cur_power)')]);
+});
+
+test('asks about a blank scale and a blank unit in the CSV', () => {
+  const {datapoints, questions} = importExport(csv('19,cur_power,,value,ro,0,10,,,,,,,,,'), 'csv');
+  assert.equal(datapoints[0].scale, 0);
+  assert.equal(datapoints[0].unit, '');
+  assert.deepEqual(questions, [
+    scaleQuestion('DP 19 (cur_power)'),
+    'DP 19 (cur_power) has no unit in the export: which unit is it, or does it have none?',
+  ]);
+});
+
+test('a role-less DP with a gang and a property comes in by CSV', () => {
+  const {datapoints} = importExport(csv('5,mode_2,,enum,rw,,,,,a|b,,2,mode,,,'), 'csv');
+  assert.deepEqual(datapoints, [
+    {id: 5, code: 'mode_2', name: 'mode_2', type: 'enum', access: 'rw', values: ['a', 'b'], gang: 2, property: 'mode'},
+  ]);
+});
+
+test('an inch mark inside an unquoted cell is only a character', () => {
+  const rows = ['1,one,3" screen,bool,rw,,,,,,,,,,,', '2,two,4" screen,bool,rw,,,,,,,,,,,'];
+  const {datapoints} = importExport(csv(...rows), 'csv');
+  assert.deepEqual(datapoints.map((dp) => dp.name), ['3" screen', '4" screen']);
+});
+
+test('reports a quoted cell that is never closed', () => {
+  const rows = ['1,one,,bool,rw,,,,,,,,,,,', '2,two,"Two,bool,rw,,,,,,,,,,,', '3,three,,bool,rw,,,,,,,,,,,'];
+  assert.match(problemsFrom(csv(...rows), 'csv'), /quoted cell on row 3 of the CSV is never closed/);
+});
+
+test('refuses a specification whose functions or status is not a list', () => {
+  for (const source of ['{"functions": null, "status": []}', '{"functions": [], "status": {}}']) {
+    assert.match(problemsFrom(source), /not a shape this importer knows/);
+  }
 });
 
 const THREE_SHAPES = [/things data model/, /device specification/, /templates\/datapoints\.csv/];

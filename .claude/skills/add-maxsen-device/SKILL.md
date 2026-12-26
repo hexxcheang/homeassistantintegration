@@ -19,19 +19,49 @@ device's model name, such as `MX-SW4`: letters, digits, `-`, `_` and `.`, with n
   a wrong DP number, scale or enum order in the spec itself.
 - **The device stays `unverified`.** Only a person who has done its whole hardware checklist changes that.
 - **This repository is public: do not push, and do not merge.** See step 7.
-- **Stop when a step says stop.** Report what you found and what is needed. Do not work around it.
+- **Stop when a step says stop.** Do not work around it. Leave things as "When you stop or wait" says.
+- **A missing fingerprint is no reason to stop.** The device is made with a placeholder (step 3).
+
+## When you stop or wait
+
+Do this whenever a step says stop, and whenever you end your turn waiting for the developer after the import. Nothing
+they told you may live only in the conversation.
+
+1. **Write every answer into the spec.** When it settles a question, fill in the fields and delete the question. When it
+   settles only part of one, the fields would make the spec invalid. Then rewrite the question to hold what is known and
+   ask for the rest, and keep its beginning, up to the codes in brackets:
+   `DPs 103-104 (name_1, name_2) are the labels of gangs 1 and 2, encoding utf8-hex4. What is the longest label, in bytes or characters?`
+2. **Put everything else that is needed into `openQuestions`, worded as a question.** That includes a device a person must handle:
+   `Who will handle this device by hand? The library has code that depends on the name QT06_2.`
+   Only a missing fingerprint is not a question there: `"fingerprintPlaceholder": true` records it.
+3. **Run `npm run build`.** It must say `Skipped <model>`, and build the other devices. If it reports a problem in the spec,
+   correct that.
+4. **Commit on the device's branch** (step 1), as unfinished:
+
+   ```sh
+   git add datapoints/<model>.json datapoints/raw/<model>.* src/devices/<model>.mjs
+   git commit -m "wip(device-kit): <model>, unfinished" -m "Still needed: <what, and from whom>"
+   ```
+
+   Add the converter, the test and the docs page too when they exist.
+5. **Tell the developer** what is still needed, who can answer it, and that the unfinished work is on the branch
+   `device/<model>`, not pushed.
+
+If the import failed, there is no spec. Copy the export to `datapoints/raw/` under the name `<model>`, commit that file
+alone, and write the answers you have into the commit message. Never commit an export that holds a secret or
+customer data: use `git commit --allow-empty` for the message instead.
+
+To carry on later, switch to the branch, read `git log -1` and `openQuestions`, and continue at the step that stopped.
 
 ## Step 1: Gather what you need
 
 ```sh
 cd device-kit
 node -v       # 22.2 or newer
-npm ci
 git status --short
 ```
 
-If `npm ci` fails, correct that first; nothing else will run. If `git status` shows changes that are not yours,
-leave them alone and keep them out of your commit.
+If `git status` shows changes that are not yours, leave them alone and keep them out of your commits.
 
 Ask the developer, in one message, for whatever they have not given you:
 
@@ -40,17 +70,49 @@ Ask the developer, in one message, for whatever they have not given you:
    - the Tuya device specification as a `.json` file, version 1.1, which has DP ids;
    - `templates/datapoints.csv`, filled in, as a `.csv` file.
 2. **The model name**, and a short readable name such as "4-gang screen switch".
-3. **The fingerprint**: the `zigbeeModel` (such as `TS0601`) and every `manufacturerName` (such as
+3. **The fingerprint**, if it is known: the `zigbeeModel` (such as `TS0601`) and every `manufacturerName` (such as
    `_TZE200_abcd1234`). Zigbee2MQTT shows both on the device's page once it has joined, as "Zigbee Model" and
    "Zigbee Manufacturer". Maxsen's Tuya developer may know them too.
-4. **For a device with a screen**: each label's encoding and its longest length (step 4 has the choices).
+4. **For a device with a screen**: how each label is encoded, its longest length, and whether that length counts bytes or
+   characters. Step 4 has the choices for the encoding; put them in your question.
 
-You can start without 3 and 4. You cannot start without 1 and 2.
+You cannot start without 1 and 2. You can start without 3 and 4, and a device can be finished without 3.
 
 Read the export before you import it: the import keeps a copy in the repository. If it holds a `local_key`, a
 token, an account or anything about a customer, stop and ask for a copy without it.
 
 A model name that starts with `example-` marks an invented device. Never use it for a real one.
+
+### Settle the branch before you import
+
+For an `example-` device, stay on the current branch. A real device has its own branch, `device/<model>`:
+
+```sh
+git branch --all --list "*device/<model>"
+```
+
+- **It exists**: `git switch device/<model>`. Its spec holds what was set by hand before, which a new import must
+  find. If a command in this skill does not exist there, the branch has an older kit: ask the developer to bring it up to
+  date, and wait.
+- **It does not exist**: create it from the repository's default branch, never from another device's branch.
+
+  ```sh
+  git symbolic-ref --short refs/remotes/origin/HEAD      # the default branch, such as origin/main
+  git cat-file -e origin/main:device-kit/package.json    # no output: the kit is on it
+  git switch --no-track -c device/<model> origin/main
+  ```
+
+  If the first command fails, use the default branch the developer names. If the second fails, the kit is not on the default
+  branch yet: start from the branch you are on with `git switch -c device/<model>`, unless that is itself a `device/`
+  branch. In that case ask which branch holds the kit.
+
+If `git switch` fails, ask; do not discard anything. Then install what the kit needs:
+
+```sh
+npm ci
+```
+
+If that fails, correct it first; nothing else will run.
 
 ## Step 2: Import the export
 
@@ -59,8 +121,9 @@ npm run import -- path/to/export.json --model <model> --name "<readable name>" \
   --zigbee-model TS0601 --manufacturer _TZE200_abcd1234
 ```
 
-Repeat `--manufacturer` for each name. Leave both fingerprint options out when the fingerprint is not known: the
-spec then gets a placeholder, which matches no real device.
+Repeat `--manufacturer` for each name. Leave out what is not known. The spec then gets a placeholder manufacturer name,
+and the Zigbee model `TS0601`, which is an assumption that every feature of the device is a Tuya DP. Until both are
+known, do not expect the converter to match the real device.
 
 It writes three files:
 
@@ -68,8 +131,9 @@ It writes three files:
 - a copy of the export in `datapoints/raw/`;
 - `src/devices/<model>.mjs`, when there is none yet.
 
-It prints its questions as `Ask the developer: …`, and saves those about DPs in the spec under `openQuestions`.
-**It never decides.** Do not answer yet: step 3 can make the questions needless.
+It prints its questions as `Ask the developer: …`, and saves those about DPs in the spec under `openQuestions`. Then it
+prints one line for each other DP, saying what that will become. **It never decides.** Do not answer yet: step 3 can make
+the questions needless.
 
 **When it fails**, nothing was written. The message names every problem.
 
@@ -85,9 +149,10 @@ It prints its questions as `Ask the developer: …`, and saves those about DPs i
   new file where it is; do not first save it over the copy in `datapoints/raw/`. Tell the developer every change
   it prints, and go through the later steps again.
 
-**Then check the DP numbers.** For the things data model it is not confirmed that `abilityId` is the DP number. Ask the
-developer to compare two or three ids with the DP list on the product's page in the Tuya platform. If they differ, stop
-and report it.
+**Only for a things data model (a JSON with `services`): check the DP numbers.** It is not confirmed that its `abilityId` is
+the DP number. Ask the developer to compare two or three ids with the DP list on the product's page in the Tuya platform. If
+they differ, stop and report it. If they cannot look, go on, and say in your report that the DP numbers are not confirmed.
+The other two forms give the DP number itself.
 
 ## Step 3: Check whether Zigbee2MQTT already knows the device
 
@@ -97,31 +162,45 @@ npm run check-upstream -- --model <model>
 
 Find the answer in this list. Exit code 0 does not mean "go on": read the text.
 
-**"has a placeholder fingerprint" (exit code 2).** The check means nothing yet. Ask for the fingerprint. If the
-developer does not have it, ask whether every feature of the device is a Tuya DP (`TS0601`). If so, go on to step
-4, and say in your report that the device may still turn out to be supported already. If they do not know, stop.
-When the fingerprint arrives, put it into the spec by hand (`zigbeeModel`, `manufacturerNames`, and
+**"has a placeholder fingerprint" (exit code 2).** The check means nothing yet. If you have not asked for the fingerprint, ask.
+If it is not known:
+
+- **The Zigbee model is not known either, or is `TS0601`: go on to step 4.** You work on the assumption that every feature
+  is a Tuya DP. Do not ask the developer to confirm it, and do not stop for it. Say it on the docs page (step 6) and in your
+  summary (step 7), and that the device may turn out to be supported already.
+- **The Zigbee model is known and is another one**, such as `TS011F`: this check needs the manufacturer name. Wait for it.
+
+When the fingerprint arrives later, put it into the spec by hand (`zigbeeModel`, `manufacturerNames`, and
 `"fingerprintPlaceholder": false`), and start again from this step.
 
-**"Already supported upstream as …", with "Do this next".** Take the **branded-reuse path**: do exactly what it
-prints (add `"reuse"` to the spec, replace the source file, delete `openQuestions`). Skip the DP questions and go to
-"Build" in step 4. Do not write a definition of your own.
+**"Already supported upstream as …"** Take the **branded-reuse path**. Do not write a definition of your own, and skip the DP
+questions.
+
+- With "Do this next": do exactly what it prints (add `"reuse"` to the spec, replace the source file, delete
+  `openQuestions`). Then go to "Build" in step 4.
+- Without it: the spec already names this device. If it says to delete `openQuestions`, do that. Then go to "Build" in step 4.
 
 **"has more than one answer for this device".** Which one applies depends on the device's firmware. **Do not choose.**
-Ask the developer to pair the device with Zigbee2MQTT without a Maxsen converter and tell you the vendor and model it
-shows. Until then, stop. With their answer, follow "Do this next", with that vendor and model in `"reuse"`.
+
+- With "The spec has chosen …": the choice was made before. Do not ask for pairing again. If it says to delete
+  `openQuestions`, do that. Then go to "Build" in step 4.
+- Without it: ask the developer to pair the device with Zigbee2MQTT without a Maxsen converter, and to tell you the vendor
+  and model it shows, or that it shows the device as not supported. Until then, wait. With a vendor and model from the list,
+  follow "Do this next" with those names in `"reuse"`.
+- The list has "Not supported: otherwise", and the device shows as not supported: it is not upstream with its firmware. Do
+  not add `"reuse"`. For a `TS0601` device go on to step 4; for any other, stop and report it for manual handling.
 
 **"The library has code that depends on this device being called …".** Stop, and report the device for manual handling.
 Do not ship a reuse converter, even where another line says to take the reuse path.
 
-**"Not in zigbee-herdsman-converters …. Write a new definition."** Look at `zigbeeModel` before you follow that:
+**"Not in zigbee-herdsman-converters …"** Read how it ends:
 
-- `TS0601`, with every feature a Tuya DP: go on to step 4.
-- Anything else, such as `TS0001` or `TS011F`, is a **standard-cluster device**. This kit cannot define it, and the
-  check does not say so. **Stop and report it** to the developer for manual handling. Do not write a definition.
+- *"Write a new definition."*: go on to step 4.
+- *"This is a standard-cluster device …"*: this kit cannot define it. **Stop and report it** to the developer for manual
+  handling. Do not write a definition.
 
 **"The manufacturer names … do not lead to one answer".** They are different devices inside. Ask the developer for a
-model name for each group, and add each as its own device. Stop until you have them.
+model name for each group, and add each as its own device. Wait until you have them.
 
 **"Cannot use datapoints/…"** The spec has a mistake. Correct what the message names and run the check again.
 
@@ -137,8 +216,9 @@ Open the spec. For each entry in `openQuestions`:
 3. Delete the question. Do that **only** when it is answered, also when the answer is "no". When none is left, delete
    `openQuestions`.
 
-The importer knows only common codes. Read every DP it did not ask about as well. If you cannot say what one does, or it
-looks like one of the roles the import printed, ask about it too.
+Then read the line the import printed for each other DP. "No role fits" only means that the importer does not know the
+code. If you cannot say what the DP does, or it looks like one of the roles the import listed, ask about it too. Tell the
+developer the name it will get, and set `property` if they want another.
 
 What the fields mean:
 
@@ -158,7 +238,7 @@ What the fields mean:
 | `maxUnit` | whether that length counts `bytes` or `chars` |
 
 A `maxlen` in the export is Tuya's limit for the DP, not proof of what the screen shows. If nobody knows these three,
-**stop here**. Leave the question in the spec, say what is missing and who can answer it, and leave the files uncommitted.
+**stop here**, and say who can answer it.
 
 ### Compare the spec with the export
 
@@ -171,18 +251,20 @@ On the reuse path there are no DPs to compare. Compare the features instead, in 
 ### Build
 
 ```sh
-npm run build
+npm run build -- --model <model>
 ```
 
-It writes `converters/<model>.mjs`. Never edit that file. A warning about a placeholder fingerprint is expected while
-the spec has one.
+It writes `converters/<model>.mjs`, after proving that the file loads on its own. Never edit that file. A warning about a
+placeholder fingerprint is expected while the spec has one.
 
-**When it fails**, no converter was written, for any device:
+**When it fails**, nothing was written:
 
-- *"has … open questions"*: go back to the questions. Do not delete one to get past this.
+- *"has … open questions"*: go back to the questions. Do not delete one to get past this. (Without `--model`, the build
+  skips such a device and builds the others.)
 - *a list of problems in the spec*: correct each one. If the correction is a fact about the device, ask.
-- *"has "reuse" in its spec"* or *"has no "reuse""*, here or in the tests: the source file and the spec take different
-  paths. Do what `npm run check-upstream` printed.
+- *"would not load in Zigbee2MQTT"*: the reason follows. *'has "reuse" in its spec'* and *'has no "reuse" in its spec'* mean that
+  the source file and the spec take different paths: do what `npm run check-upstream` printed. *"cannot reuse"* means that
+  the library has no such device: run that check again.
 
 `src/devices/<model>.mjs` normally stays as the import or the check gave it. Read `src/lib/define.mjs` before you add
 anything to it.
@@ -261,9 +343,11 @@ delete the first line ("Fictional example"). Then:
   npm run --silent docs-table -- --model <model>
   ```
 
-  If it says it cannot load the converter, run `npm run build` first.
+  If it says it cannot load the converter, run `npm run build -- --model <model>` first. If you just did, run the
+  device's test to see why.
 - Under "Not yet supported", list every DP the table calls "not yet supported", as `DP 111 (icon): what it would do`.
-- With a placeholder fingerprint, keep the sentence that says so.
+- With a placeholder fingerprint, keep the paragraph under "Fingerprint" that starts with "Placeholder.". Otherwise delete it.
+- For a device with labels, keep the paragraph that says to write screen labels one per message.
 - Give the hardware checklist one line for each thing a person can see or do: each gang, each label, the longest label, a
   non-Latin label, each sensor, each setting. Leave every box empty.
 - On the reuse path, compare the table with the export. Tell the developer about every feature the export has and the table
@@ -276,26 +360,29 @@ npm test
 npm run build -- --check
 ```
 
-Both must pass. The message of a failing docs test says what to change on the page. "is out of date" means the spec or source
+Both must pass. `--check` may say that it skipped another device; that is not about yours. The message of a failing docs test
+says what to change on the page. "is out of date" means the spec or source
 changed after the last build: run `npm run build`, then the tests again.
 
-## Step 7: Commit on a local branch and hand over
+## Step 7: Commit and hand over
+
+You are on the branch from step 1.
 
 ```sh
-git switch -c device/<model>
-git add datapoints/<model>.json datapoints/raw src/devices/<model>.mjs converters/<model>.mjs \
+git branch --show-current
+git add datapoints/<model>.json datapoints/raw/<model>.* src/devices/<model>.mjs converters/<model>.mjs \
   tests/<model>.test.mjs docs/devices/<model>.md
 git status --short
 git commit -m "feat(device-kit): add <model>, unverified"
 ```
 
 Before you commit, check that only this device's files are staged. For a device that was there before, write
-"update" instead of "add". If the branch already exists, use
-`git switch device/<model>`. If `git switch` fails, stop and ask; do not discard anything.
+"update" instead of "add".
 
 **Do not push, and do not open a pull request or merge**, even if your session normally pushes its work. The repository is
-public, and only the owner decides whether this model's files may be. If the session runs on a temporary machine, tell the
-developer that the branch exists only there, and ask how they want to receive it.
+public, and only the owner decides whether this model's files may be. In a cloud session the branch exists only on that
+session's machine, and is lost when the session ends. Say so, and ask how the developer wants to receive the files before
+they close it.
 
 Tell the developer, in plain words:
 
@@ -303,7 +390,10 @@ Tell the developer, in plain words:
 2. **That it is unverified**: it has passed tests on a computer and has never run on a device.
 3. **What you compared**: the spec with the raw export, line by line, and every difference.
 4. **What you were told**, and by whom: the roles, the label encoding and length, the fingerprint.
-5. **What is open**: a placeholder fingerprint, DPs not yet supported, anything you could not confirm.
+5. **What is open**: DPs not yet supported, and anything you could not confirm. With a placeholder fingerprint, say: the
+   device is assumed to be an all-DP (`TS0601`) device, which is not confirmed; it may already be supported under another
+   brand; and the converter cannot be tried until it is paired and its Zigbee model and manufacturer name are in the spec,
+   checked with `npm run check-upstream -- --model <model>`, and built again.
 6. **What to do next**: install `converters/<model>.mjs` as the docs page says, then do its hardware checklist. Paste
    the checklist into your message. Only a person who has done every line may change the status.
 7. **That the repository is public**: nothing was pushed, and the owner decides whether it may be.

@@ -23,7 +23,7 @@ const DOCUMENTS = [
 const ELSEWHERE = [
   /^\/add-maxsen-device$/,
   /^device-kit\/$/, // the folder the commands run in
-  /^device\/<model>$/, // a branch
+  /^device\/(<model>)?$/, /^origin\/main$/, /^refs\/remotes\//, // branches
   /^external_converters\b/,
   /^\/config\/zigbee2mqtt\b/,
   /^configuration\.yaml$/,

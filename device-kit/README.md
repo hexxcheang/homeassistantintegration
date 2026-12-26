@@ -54,12 +54,21 @@ test on the device, can answer this.
 ## Add a device with the assistant
 
 Open Claude Code in this repository and type `/add-maxsen-device`, with the path of the export. It asks what
-it cannot know, makes and tests the files, and commits them on a branch on your computer. It does not push. Read its
+it cannot know, makes and tests the files, and commits them on the branch `device/<model>`. It does not push. Read its
 summary and the changes before you use them.
+
+The branch is where the session runs. On your own computer it stays there. **In a cloud session it is lost when the session
+ends**, because it was not pushed. Take the files before you close the session, or have the owner decide first where the files
+of real devices are kept.
+
+You do not need the fingerprint to start. The device is then made with a placeholder, on the assumption that every feature
+is a Tuya DP. If the assistant has to wait for an answer, it commits the unfinished device with what it knows so
+far, and the next session carries on from there.
 
 ## Add a device by hand
 
-`<model>` is the model name, such as `MX-SW4`.
+`<model>` is the model name, such as `MX-SW4`. Work on the device's own branch, `device/<model>`. Create it from the
+repository's default branch, never from another device's branch, or switch to it if it is there already.
 
 1. **Import** the export:
 
@@ -69,8 +78,9 @@ summary and the changes before you use them.
    ```
 
    This writes the spec `datapoints/<model>.json` and the source `src/devices/<model>.mjs`, keeps the export in
-   `datapoints/raw/`, and prints questions. Without the last two options the spec gets a placeholder fingerprint, which
-   matches no real device.
+   `datapoints/raw/`, prints questions, and says what each other DP will become. Without the last two options the spec gets a
+   placeholder manufacturer name and assumes the Zigbee model `TS0601`. Until both are known, do not expect the converter to
+   match the real device.
 2. **Check** whether Zigbee2MQTT already supports the device:
 
    ```sh
@@ -78,16 +88,19 @@ summary and the changes before you use them.
    ```
 
    If it does, follow the steps it prints, and go on at step 4. If it lists several answers, pair the device and
-   use the one Zigbee2MQTT shows. If it asks for manual handling, stop: the kit cannot do this device. "Write a new
-   definition" holds only for a `TS0601` device whose every feature is a DP.
+   use the one Zigbee2MQTT shows. If it asks for manual handling, stop: the kit cannot do this device. With a placeholder
+   fingerprint it cannot answer yet. Go on, and run it again when the device has been paired.
 3. **Answer the questions** saved in the spec under `openQuestions`. Fill in the fields each one names, then delete it.
-   The build refuses a spec that still has one. Then compare the spec with the export, line by line: no test can find a
+   The build skips a device that still has one, and builds the others.
+   Then compare the spec with the export, line by line: no test can find a
    wrong DP number, scale or enum order.
 4. **Build** the converter, `converters/<model>.mjs`:
 
    ```sh
-   npm run build
+   npm run build -- --model <model>
    ```
+
+   This also proves that the file loads on its own. `npm run build` builds every device.
 
 5. **Write the tests** in `tests/<model>.test.mjs`. Start from `tests/example-sw4-lcd.test.mjs`, or for a device
    supported under another brand from `tests/example-reuse-plug.test.mjs`. Add a case with exact values for each label,
@@ -108,7 +121,8 @@ summary and the changes before you use them.
 
 This repository is public. Do not push a real device's files until the owner has said that the model may be public.
 
-**When Tuya's export changes**, import the new file with `--force`. What you set by hand stays for each DP whose id, code
+**When Tuya's export changes**, switch to the device's branch first, so that the import finds the spec.
+Then import the new file with `--force`. What you set by hand stays for each DP whose id, code
 and type are unchanged, and the import prints what changed. Then answer any new questions, build, paste the table again and
 test.
 
@@ -149,7 +163,9 @@ spec or report what you saw.
 ## When Zigbee2MQTT is updated
 
 The kit is tested with `zigbee-herdsman-converters` 26.139.0, the device library inside Zigbee2MQTT 2.14.4. When the
-add-on moves to a newer Zigbee2MQTT, move the kit too:
+add-on moves to a newer Zigbee2MQTT, move the kit too. Do it on the default branch first. Real devices may be on local
+branches of their own, `device/<model>`, and are then not in your working tree: bring each of those branches up to date,
+and do steps 3 to 6 on each.
 
 1. Look up the add-on's Zigbee2MQTT version, and ask which library version it uses:
 
@@ -158,11 +174,13 @@ add-on moves to a newer Zigbee2MQTT, move the kit too:
    ```
 
 2. Set exactly that version in `package.json`, without `^`, and change both versions in this section.
-3. Run `npm install`, `npm test` and `npm run build`.
+3. Run `npm install`, `npm test` and `npm run build`. A newer library can change what a reused device has. If a device's test
+   then says that the table on its docs page differs, run `npm run --silent docs-table -- --model <model>` and paste the
+   table again.
 4. Review every change in `converters/`.
 5. Run `npm run check-upstream -- --model <model>` for every device: the new library may support one it did not before.
 6. **Reinstall every converter that reuses an upstream device** (its spec has `"reuse"`), after the build. It names the
-   vendor and model it wraps. If the library has renamed that device, the tests fail here, and the old file on a Home
+   vendor and model it wraps. If the library has renamed that device, the build fails here, and the old file on a Home
    Assistant stops loading. Correct `"reuse"` with what step 5 prints, then build, test and install the new file.
 
 ## What is where

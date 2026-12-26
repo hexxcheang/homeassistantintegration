@@ -31,6 +31,7 @@ Status: unverified
 
 <Only for a model whose spec has "reuse":> zigbee-herdsman-converters already supports this device under
 another brand. The converter republishes that definition as a Maxsen device and changes nothing else in it.
+<When npm run check-upstream lists more than one answer: which variant this is, and what decides between them.>
 
 <the output of npm run --silent docs-table -- --model <model>>
 
@@ -60,6 +61,7 @@ by DP, so a message holding several can be partly sent before a too-long label i
 
 For a person with the device in hand. Tick a line only after seeing it work.
 
+- [ ] <For a model with "reuse":> Paired without the converter, Zigbee2MQTT shows it as the upstream device above.
 - [ ] Pairs, and Zigbee2MQTT shows it as "Maxsen <model>".
 - [ ] <Each gang switches from Home Assistant, and a press on the wall is reported. One line per gang.>
 - [ ] <Each label shows on the screen exactly as typed. One line per label.>

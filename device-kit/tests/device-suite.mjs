@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {findUpstream} from '../scripts/check-upstream.mjs';
+import {findUpstream, isChosen, upstreamChoices} from '../scripts/check-upstream.mjs';
 import {docsSection, entityFor} from '../scripts/docs-table.mjs';
 import {exposedProperties, exposesOf} from '../src/lib/reuse.mjs';
 import {propertyOf} from '../src/lib/spec.mjs';
@@ -79,6 +79,17 @@ export function assertTable(page, spec, exposes) {
   );
 }
 
+/** The upstream device "reuse" names, which must be one that the device can be. */
+export function assertReuse(spec, found) {
+  const chosen = upstreamChoices(found).find((each) => isChosen(spec, each));
+  assert.ok(
+    chosen,
+    `${spec.model} says "reuse" ${spec.reuse.vendor} ${spec.reuse.model}, which upstream does not give for its ` +
+      `fingerprint. Run npm run check-upstream -- --model ${spec.model}`,
+  );
+  return chosen;
+}
+
 /** A reuse model gives everything the upstream device gives, whatever it adds. */
 export function assertInherits(spec, properties, upstream) {
   const missing = upstream.filter((property) => !properties.includes(property));
@@ -145,12 +156,7 @@ export function deviceSuite(model, extra) {
   if (spec.reuse) {
     for (const manufacturerName of spec.manufacturerNames) {
       test(`${model}: ${manufacturerName} has everything ${spec.reuse.vendor} ${spec.reuse.model} exposes`, async () => {
-        const upstream = await findUpstream(spec.zigbeeModel, manufacturerName);
-        assert.deepEqual(
-          {vendor: upstream?.vendor, model: upstream?.model},
-          spec.reuse,
-          `"reuse" is not what npm run check-upstream -- --model ${model} finds`,
-        );
+        const upstream = assertReuse(spec, await findUpstream(spec.zigbeeModel, manufacturerName));
         const {definition, device} = await open(manufacturerName);
         assertInherits(spec, exposedProperties(definition, device), upstream.exposes);
       });

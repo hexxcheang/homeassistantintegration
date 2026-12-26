@@ -23,6 +23,10 @@ zigbee-herdsman-converters 26.139.0 already supports this device under another b
 the definition Tuya `TS011F_plug_1`, a standard-cluster plug without Tuya datapoints. The converter republishes
 that definition as a Maxsen device and changes nothing else in it.
 
+This is the variant whose meter readings the plug reports by itself. Upstream also has `TS011F_plug_3`, which
+polls them, and for many `TS011F` plugs the firmware decides between the two. Before a real plug gets a page like
+this one, pair it without the converter and compare "reuse" in its spec with the model Zigbee2MQTT shows for it.
+
 Upstream device: EIGHTREE EIGHTREE Socket
 
 | Property | Home Assistant entity |
@@ -50,6 +54,7 @@ Upstream device: EIGHTREE EIGHTREE Socket
 
 For a person with the device in hand. Tick a line only after seeing it work.
 
+- [ ] Paired without the converter, Zigbee2MQTT shows it as "EIGHTREE EIGHTREE Socket", the device in "reuse".
 - [ ] Pairs, and Zigbee2MQTT shows it as "Maxsen example-reuse-plug".
 - [ ] The socket switches from Home Assistant, and a press on the plug's button is reported.
 - [ ] A countdown set from Home Assistant switches the socket when it runs out.

@@ -19,7 +19,6 @@ var example_reuse_plug_default = {
 };
 
 // src/lib/reuse.mjs
-import * as zhc from "zigbee-herdsman-converters";
 import { fingerprint } from "zigbee-herdsman-converters/lib/tuya";
 
 // src/lib/spec.mjs
@@ -250,23 +249,28 @@ function validateSpec(spec) {
 }
 
 // src/lib/reuse.mjs
-var DEVICE_TYPES = ["Router", "EndDevice"];
-function standInDevice(modelID, manufacturerName, type = DEVICE_TYPES[0]) {
-  return { modelID, manufacturerName, type, ieeeAddr: "0x0000000000000000", endpoints: [], getEndpoint: () => void 0 };
+function isForZigbeeModel(definition, zigbeeModel) {
+  const models = [...definition.zigbeeModel ?? [], ...(definition.fingerprint ?? []).map(({ modelID }) => modelID)];
+  return models.some((each) => each?.toLowerCase() === zigbeeModel.toLowerCase());
 }
-function isSoldAs(definition, { vendor, model }, device) {
-  const matches = (print) => ["modelID", "manufacturerName"].every((key) => print[key] === void 0 || print[key] === device[key]);
-  if (definition.vendor === vendor && definition.model === model) return true;
-  return (definition.whiteLabel ?? []).some(
-    (label) => (label.vendor ?? definition.vendor) === vendor && label.model === model && label.fingerprint?.some(matches)
+function allowsNames(print, { zigbeeModel, manufacturerName }) {
+  return [[print.modelID, zigbeeModel], [print.manufacturerName, manufacturerName]].every(
+    ([wanted, actual]) => wanted === void 0 || wanted === actual
   );
 }
-async function upstreamDefinition(zigbeeModel, manufacturerName, reuse) {
-  let found;
-  for (const type of DEVICE_TYPES) found ??= await zhc.findDefinition(standInDevice(zigbeeModel, manufacturerName, type));
-  if (!zhc.externalDefinitions.includes(found)) return found;
-  const { default: devices } = await import("zigbee-herdsman-converters/devices/index");
-  return devices.default.find((definition) => isSoldAs(definition, reuse, standInDevice(zigbeeModel, manufacturerName)));
+function isSoldAs(definition, { zigbeeModel, manufacturerNames, reuse }) {
+  if (definition.vendor === reuse.vendor && definition.model === reuse.model) return true;
+  return (definition.whiteLabel ?? []).some(
+    (label) => (label.vendor ?? definition.vendor) === reuse.vendor && label.model === reuse.model && label.fingerprint?.some((print) => manufacturerNames.some((manufacturerName) => allowsNames(print, { zigbeeModel, manufacturerName })))
+  );
+}
+async function upstreamDefinition(spec) {
+  const fits = (definition) => isForZigbeeModel(definition, spec.zigbeeModel) && isSoldAs(definition, spec);
+  const { default: tuya } = await import("zigbee-herdsman-converters/devices/tuya");
+  const found = tuya.definitions.find(fits);
+  if (found) return found;
+  const { default: all } = await import("zigbee-herdsman-converters/devices/index");
+  return all.default.find(fits);
 }
 async function brandedReuse(spec, options = {}) {
   validateSpec(spec);
@@ -277,20 +281,13 @@ async function brandedReuse(spec, options = {}) {
   if (spec.fingerprintPlaceholder) {
     throw new Error(`${model} has a placeholder fingerprint, which finds no upstream device. Put the real one into the spec.`);
   }
-  const found = [];
-  for (const name of manufacturerNames) {
-    const definition = await upstreamDefinition(zigbeeModel, name, reuse);
-    if (!definition) {
-      throw new Error(
-        `${model} cannot reuse ${reuse.vendor} ${reuse.model}: ${zigbeeModel} ${name} is not in this version of zigbee-herdsman-converters. Check the fingerprint in the spec.`
-      );
-    }
-    found.push(definition);
+  const found = await upstreamDefinition(spec);
+  if (!found) {
+    throw new Error(
+      `${model} cannot reuse ${reuse.vendor} ${reuse.model}: this version of zigbee-herdsman-converters has no such device for ${zigbeeModel} ${manufacturerNames.join(", ")}. Correct "reuse" in datapoints/${model}.json with npm run check-upstream -- --model ${model}`
+    );
   }
-  if (new Set(found).size > 1) {
-    throw new Error(`The manufacturer names of ${model} lead to different upstream devices. Give each its own model.`);
-  }
-  const { fingerprint: _, zigbeeModel: __, whiteLabel: ___, ...upstream } = found[0];
+  const { fingerprint: _, zigbeeModel: __, whiteLabel: ___, ...upstream } = found;
   const { extend = [], exposes = [], datapoints = [] } = options;
   const added = [...extend, ...exposes.length ? [{ isModernExtend: true, exposes }] : []];
   return {

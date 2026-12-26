@@ -40,7 +40,7 @@ const RESERVED_PROPERTIES = [
   'scene_store', 'scene_recall', 'scene_add', 'scene_remove', 'scene_remove_all', 'scene_rename',
   'read', 'write', 'command', 'reset', 'zclcommand',
 ];
-const PLACEHOLDER_MANUFACTURER = '_TZE200_placeholder';
+export const PLACEHOLDER_MANUFACTURER = '_TZE200_placeholder';
 const FICTIONAL_PREFIX = '_TZE200_maxsenex';
 
 export class SpecError extends Error {

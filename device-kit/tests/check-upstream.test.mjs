@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {findUpstream} from '../scripts/check-upstream.mjs';
+import {dependsOnName, findUpstream} from '../scripts/check-upstream.mjs';
 import './harness.mjs'; // quiets the library
 
 const CLI = fileURLToPath(new URL('../scripts/check-upstream.mjs', import.meta.url));
@@ -46,6 +46,80 @@ test('a fingerprint sold under another brand gives that brand', async () => {
   const {vendor, model, exposes} = await findUpstream('TS011F', '_TZ3008_xvfd3nkp');
   assert.deepEqual({vendor, model}, {vendor: 'EIGHTREE', model: 'EIGHTREE Socket'});
   for (const property of ['state', 'power', 'energy']) assert.ok(exposes.includes(property), exposes.join(', '));
+});
+
+const CHOOSE =
+  "Which one applies depends on the device's firmware. " +
+  'Pair the device and use the model Zigbee2MQTT shows for it before you choose.\n';
+const named = ({vendor, model}) => `${vendor} ${model}`;
+
+test('a device whose definition depends on its firmware gets every alternative and no single answer', async () => {
+  for (const [name, reporting, polling] of [
+    ['_TZ3000_maxsenreal', 'Tuya TS011F_plug_1', 'Tuya TS011F_plug_3'],
+    ['_TZ3000_okaz9tjs', 'Elivco LSPA9', 'Girier JR-ZPM03'],
+    ['_TZ3000_2uollq9d', 'BSEED TS011F_plug_1_2', 'BSEED TS011F_plug_3_1'],
+    ['_TZ3000_cjrngdr3', 'MatSee Plus PJ-MINI-ZSW01', 'Tuya TS011F_plug_3'],
+  ]) {
+    const found = await findUpstream('TS011F', name);
+    assert.deepEqual(Object.keys(found), ['alternatives'], name);
+    assert.deepEqual(found.alternatives.map(named), [reporting, polling], name);
+    assert.equal(found.alternatives[0].when, 'otherwise');
+    assert.match(found.alternatives[1].when, /^application version .*\b160\b/);
+    for (const {exposes} of found.alternatives) assert.ok(exposes.includes('power'));
+  }
+});
+
+test('the command line lists the alternatives, for an unlisted name and for a listed one', async () => {
+  const unlisted = await run('TS011F', '_TZ3000_maxsenreal');
+  assert.deepEqual(unlisted, {
+    code: 0,
+    stdout:
+      'zigbee-herdsman-converters 26.139.0 has more than one answer for this device:\n' +
+      '- Tuya TS011F_plug_1 (Smart plug (with power monitoring)): otherwise\n' +
+      '- Tuya TS011F_plug_3 (Smart plug (with power monitoring by polling)): ' +
+      'application version 160, 100, 69, 68, 65 or 64\n' +
+      CHOOSE,
+    stderr: '',
+  });
+  const {code, stdout} = await run('TS011F', '_TZ3000_okaz9tjs');
+  assert.equal(code, 0);
+  assert.match(stdout, /^- Elivco LSPA9 .*: otherwise\n- Girier JR-ZPM03 .*: application version /m);
+  assert.ok(stdout.endsWith(CHOOSE));
+});
+
+test('--model with alternatives asks for the choice, and is done once the spec has one of them', async () => {
+  const plug = {zigbeeModel: 'TS011F', manufacturerNames: ['_TZ3000_maxsenreal']};
+  const {stdout} = await run('--model', 'demo', '--root', await kit(plug));
+  assert.ok(stdout.includes(`${CHOOSE}Do this next:\n`), stdout);
+  assert.ok(stdout.includes('"reuse": {"vendor": "<vendor>", "model": "<model>"},'), stdout);
+
+  const chosen = await kit({...plug, reuse: {vendor: 'Tuya', model: 'TS011F_plug_3'}});
+  const done = await run('--model', 'demo', '--root', chosen);
+  assert.ok(done.stdout.endsWith(`${CHOOSE}The spec has chosen Tuya TS011F_plug_3.\n`), done.stdout);
+
+  const wrong = await kit({...plug, reuse: {vendor: 'Nobody', model: 'Nothing'}});
+  assert.match((await run('--model', 'demo', '--root', wrong)).stdout, /Do this next:/);
+});
+
+test('says when library code depends on the upstream model name, and then gives no steps', async () => {
+  const warning =
+    'The library has code that depends on this device being called QT06_2; under a Maxsen name that code will not run. ' +
+    'Report this device for manual handling.\n';
+  const {code, stdout} = await run('TS0601', '_TZE200_a7sghmms');
+  assert.equal(code, 0);
+  assert.match(stdout, /^Already supported upstream as GIEX QT06_2 /);
+  assert.ok(stdout.endsWith(warning), stdout);
+  const root = await kit({manufacturerNames: ['_TZE200_a7sghmms']});
+  assert.equal((await run('--model', 'demo', '--root', root)).stdout, stdout);
+});
+
+test('finds code that depends on a model name, and not mere definitions of it', async () => {
+  for (const model of ['QT06_1', 'QT06_2', 'BAC-002-ALZB', 'ZB-WB01', 'SIRZB-110']) {
+    assert.equal(await dependsOnName(model), true, model);
+  }
+  for (const model of ['M8Pro', 'TS011F_plug_1', 'TS011F_plug_3', 'EIGHTREE Socket', 'GX02', 'TS0041']) {
+    assert.equal(await dependsOnName(model), false, model);
+  }
 });
 
 test('finds nothing for an unknown fingerprint', async () => {
@@ -106,6 +180,16 @@ test('a placeholder fingerprint is never called "not upstream"', async () => {
     'demo has a placeholder fingerprint, so this check means nothing yet. ' +
       'Run it again when the real fingerprint is known.\n',
   );
+});
+
+test('the placeholder manufacturer name given directly is refused the same way', async () => {
+  assert.deepEqual(await run('TS0601', '_TZE200_placeholder'), {
+    code: 2,
+    stdout: '',
+    stderr:
+      'TS0601 _TZE200_placeholder has a placeholder fingerprint, so this check means nothing yet. ' +
+      'Run it again when the real fingerprint is known.\n',
+  });
 });
 
 test('the command line refuses bad arguments and specs in plain sentences', async () => {

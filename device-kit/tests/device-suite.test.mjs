@@ -8,7 +8,7 @@ import {promisify} from 'node:util';
 import * as zhc from 'zigbee-herdsman-converters';
 import {docsSection, docsTable} from '../scripts/docs-table.mjs';
 import {defineTuyaDevice} from '../src/lib/define.mjs';
-import {assertExposed, assertInherits, assertStatus, assertTable} from './device-suite.mjs';
+import {assertExposed, assertInherits, assertReuse, assertStatus, assertTable} from './device-suite.mjs';
 
 const spec = JSON.parse(await readFile(new URL('fixtures/specs/example-screen.json', import.meta.url), 'utf8'));
 const exposesOf = (s) => zhc.prepareDefinition(defineTuyaDevice(s)).exposes;
@@ -64,6 +64,17 @@ test('a page whose table differs in a code, type or access fails', () => {
   }
   assert.throws(() => assertTable(withTable(`${table}\n| 250 | extra | bool | rw | Switch |`), spec, exposes), /docs-table/);
   assert.throws(() => assertTable('no table', spec, exposes), /docs-table/);
+});
+
+test('reuse may be any of the upstream alternatives, and nothing else', () => {
+  const spec = (vendor, model) => ({model: 'example-x', reuse: {vendor, model}});
+  const [one, two] = [{vendor: 'Tuya', model: 'P1', exposes: ['state']}, {vendor: 'Tuya', model: 'P3', exposes: ['power']}];
+  assert.equal(assertReuse(spec('Tuya', 'P1'), one), one);
+  for (const each of [one, two]) assert.equal(assertReuse(spec('Tuya', each.model), {alternatives: [one, two]}), each);
+  const message = /example-x says "reuse" Nobody Nothing.*check-upstream -- --model example-x/;
+  for (const found of [one, {alternatives: [one, two]}, null]) {
+    assert.throws(() => assertReuse(spec('Nobody', 'Nothing'), found), message);
+  }
 });
 
 test('a reuse model must keep every upstream property', () => {

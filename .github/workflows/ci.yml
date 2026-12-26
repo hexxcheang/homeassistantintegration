@@ -54,6 +54,8 @@ jobs:
       - run: npm test
       # The committed converters must be what the sources build to.
       - run: npm run build -- --check
+      # Loads and drives the converters in the real Zigbee2MQTT, which it downloads.
+      - run: npm run test:z2m
 
   hassfest:
     runs-on: ubuntu-latest

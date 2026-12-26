@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
+import {cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, test} from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {frame, loadConverter, mockDevice, resolve, set, withDefinitions} from './harness.mjs';
+
+const KIT = fileURLToPath(new URL('..', import.meta.url));
+const CLI = join(KIT, 'scripts/build.mjs');
+const FIRST_LINE =
+  '// Maxsen example-screen — built from datapoints/example-screen.json. Do not edit; run npm run build.';
+
+const folders = [];
+after(() => Promise.all(folders.map((folder) => rm(folder, {recursive: true, force: true}))));
+
+const source = (model, extra = '') =>
+  `${extra}import {defineTuyaDevice} from '../lib/define.mjs';\n` +
+  `import spec from '../../datapoints/${model}.json' with {type: 'json'};\n` +
+  'export default defineTuyaDevice(spec);\n';
+
+/** A kit in a temporary folder with the real helpers and the given devices. */
+async function kit(...models) {
+  const root = await mkdtemp(join(tmpdir(), 'maxsen-build-'));
+  folders.push(root);
+  await cp(join(KIT, 'src/lib'), join(root, 'src/lib'), {recursive: true});
+  await mkdir(join(root, 'src/devices'));
+  await mkdir(join(root, 'datapoints'));
+  for (const model of models) {
+    await cp(join(KIT, `tests/fixtures/specs/${model}.json`), join(root, `datapoints/${model}.json`));
+    await writeFile(join(root, `src/devices/${model}.mjs`), source(model));
+  }
+  return root;
+}
+
+const build = (root, ...args) =>
+  new Promise((done) => {
+    execFile(process.execPath, [CLI, '--root', root, ...args], (error, stdout, stderr) =>
+      done({code: error?.code ?? 0, stdout, stderr}));
+  });
+
+async function editSpec(root, model, change) {
+  const file = join(root, `datapoints/${model}.json`);
+  const spec = JSON.parse(await readFile(file, 'utf8'));
+  change(spec);
+  await writeFile(file, JSON.stringify(spec));
+}
+
+const converters = (root) => readdir(join(root, 'converters')).catch(() => []);
+
+test('builds one file that loads on its own and works', async () => {
+  const root = await kit('example-screen');
+  assert.deepEqual(await build(root), {code: 0, stdout: 'Wrote converters/example-screen.mjs\n', stderr: ''});
+
+  const file = join(root, 'converters/example-screen.mjs');
+  const text = await readFile(file, 'utf8');
+  assert.equal(text.split('\n')[0], FIRST_LINE);
+  assert.doesNotMatch(text, /from ['"]\.|from "\.\.\//);
+  assert.ok(!text.includes(root), 'The file names the folder it was built in.');
+
+  const defs = await loadConverter(file);
+  const device = mockDevice({modelID: 'TS0601', manufacturerName: '_TZE200_maxsenex_a'});
+  const definition = await withDefinitions(defs, () => resolve(device));
+  assert.equal(definition.vendor, 'Maxsen');
+  assert.deepEqual(await set(definition, device, {name_l1: 'Hi'}), [frame.string(103, '00480069')]);
+});
+
+test('--check names each converter that is out of date and writes nothing', async () => {
+  const root = await kit('example-screen', 'example-meter');
+  const missing = await build(root, '--check');
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /example-meter/);
+  assert.match(missing.stderr, /example-screen/);
+  assert.deepEqual(await converters(root), []);
+
+  await build(root);
+  assert.equal((await build(root, '--check')).code, 0);
+
+  const file = join(root, 'converters/example-screen.mjs');
+  const before = await readFile(file, 'utf8');
+  await editSpec(root, 'example-screen', (spec) => { spec.name = 'Another name'; });
+  const changed = await build(root, '--check');
+  assert.equal(changed.code, 1);
+  assert.equal(changed.stderr, 'converters/example-screen.mjs is out of date. Run npm run build.\n');
+  assert.equal(await readFile(file, 'utf8'), before);
+
+  await build(root);
+  assert.equal((await build(root, '--check')).code, 0);
+});
+
+test('--check names a converter whose source is gone', async () => {
+  const root = await kit('example-screen', 'example-meter');
+  await build(root);
+  await rm(join(root, 'src/devices/example-meter.mjs'));
+  const {code, stderr} = await build(root, '--check');
+  assert.equal(code, 1);
+  assert.equal(stderr, 'converters/example-meter.mjs has no source in src/devices. Delete it, or restore its source.\n');
+});
+
+test('a placeholder fingerprint prints a warning', async () => {
+  const root = await kit('example-screen');
+  await editSpec(root, 'example-screen', (spec) => { spec.fingerprintPlaceholder = true; });
+  const {code, stderr} = await build(root);
+  assert.equal(code, 0);
+  assert.equal(stderr, 'Warning: example-screen has a placeholder fingerprint and will not match a real device.\n');
+});
+
+test('an import of any other package fails the build, installed or not, and nothing is written', async () => {
+  // semver is in the kit's node_modules; esbuild would bundle or leave it without a word.
+  for (const name of ['semver', 'not-a-package', 'fs']) {
+    const root = await kit('example-meter', 'example-screen');
+    await writeFile(join(root, 'src/devices/example-screen.mjs'), source('example-screen', `import used from '${name}';\nexport {used};\n`));
+    const {code, stderr} = await build(root);
+    assert.equal(code, 1);
+    assert.equal(
+      stderr,
+      `converters/example-screen.mjs would import '${name}'. ` +
+        'A converter may import only zigbee-herdsman-converters and node: built-ins. Remove that import from its source.\n',
+    );
+    assert.deepEqual(await converters(root), []);
+  }
+});
+
+test('a node: built-in and a library path are allowed', async () => {
+  const root = await kit('example-screen');
+  const extra = "import 'node:buffer';\nimport 'zigbee-herdsman-converters/lib/utils';\n";
+  await writeFile(join(root, 'src/devices/example-screen.mjs'), source('example-screen', extra));
+  assert.deepEqual(await build(root), {code: 0, stdout: 'Wrote converters/example-screen.mjs\n', stderr: ''});
+});
+
+test('a source that cannot be built is a plain message', async () => {
+  const cases = [
+    [(root) => writeFile(join(root, 'src/devices/example-screen.mjs'), 'export default ;'), /^src\/devices\/example-screen\.mjs cannot be built: /],
+    [(root) => rm(join(root, 'datapoints/example-screen.json')), /^Cannot read datapoints\/example-screen\.json/],
+    [(root) => writeFile(join(root, 'datapoints/example-screen.json'), '{'), /^datapoints\/example-screen\.json is not valid JSON/],
+    [(root) => editSpec(root, 'example-screen', (spec) => { spec.schema = 2; }), /^The spec for example-screen has 1 problem:/],
+    [(root) => editSpec(root, 'example-screen', (spec) => { spec.model = 'example-other'; }), /is for the model example-other/],
+    [(root) => writeFile(join(root, 'src/devices/example-screen.mjs'), source('example-meter')), /does not import datapoints\/example-screen\.json/],
+  ];
+  for (const [spoil, message] of cases) {
+    const root = await kit('example-meter', 'example-screen');
+    await spoil(root);
+    const {code, stderr} = await build(root);
+    assert.equal(code, 1);
+    assert.match(stderr, message);
+    assert.doesNotMatch(stderr, /^\s+at /m);
+    assert.deepEqual(await converters(root), []);
+  }
+});
+
+test('a kit without devices has nothing to build', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'maxsen-build-'));
+  folders.push(root);
+  assert.deepEqual(await build(root), {code: 0, stdout: 'There are no devices in src/devices to build.\n', stderr: ''});
+  assert.equal((await build(root, '--check')).code, 0);
+});

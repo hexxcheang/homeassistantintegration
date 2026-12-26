@@ -296,7 +296,7 @@ function datapointProblems(datapoints) {
       if (!MAX_UNITS.includes(dp.maxUnit)) say(`needs maxUnit, one of ${MAX_UNITS.join(", ")}.`);
     }
     let roleTaken = false;
-    if (ROLES.includes(dp.role)) {
+    if (ROLES.includes(dp.role) && dp.role !== "icon") {
       const side = dp.role === "cover_position" && dp.access === "ro" ? "reports" : "takes";
       const key = `${dp.role} ${dp.gang ?? ""} ${side}`;
       roleTaken = roles.has(key);

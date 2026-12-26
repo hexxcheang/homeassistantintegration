@@ -24,8 +24,11 @@ Status: unverified
 
 - zigbeeModel: `<zigbeeModel>`
 - manufacturerName: `<manufacturerName>`
-- <If the spec has "fingerprintPlaceholder": true, say: "This is a placeholder fingerprint. It will not
-  match a real device until the real zigbeeModel and manufacturerName are put into the spec.">
+
+<Only when the spec has "fingerprintPlaceholder": true. Leave out the "Assumed" sentence when the Zigbee model
+was given:>
+Placeholder. Assumed to be an all-DP (TS0601) device; not confirmed. When the device is paired: put its Zigbee
+model and manufacturer name in the spec, run `npm run check-upstream -- --model <model>`, and rebuild.
 
 ## Upstream device
 

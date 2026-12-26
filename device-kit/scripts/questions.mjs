@@ -1,6 +1,6 @@
 // What the importer asks the developer. It suggests spec fields from a DP's code and type and never sets
 // them: a code is only a hint, and a wrong role makes a wrong entity.
-import {LABEL_ENCODINGS, ROLES} from '../src/lib/spec.mjs';
+import {LABEL_ENCODINGS, propertyOf, ROLES} from '../src/lib/spec.mjs';
 
 export const ROLES_LINE = `The roles the kit knows: ${ROLES.join(', ')}.`;
 
@@ -56,6 +56,7 @@ function looksLike({code, type, values}, hasSiblings) {
   const {prefix, gang} = numbered(code);
   if (type === 'bool' && prefix === 'switch') return 'switch';
   if ((type === 'string' || type === 'raw') && name.includes('name')) return 'label';
+  if (name.includes('icon')) return 'icon';
   if (prefix === 'scene' && gang) return 'scene';
   if ((type === 'bool' || type === 'value') && name.startsWith('backlight')) return 'backlight';
   if (type === 'value' && Object.hasOwn(READINGS, name)) return 'reading';
@@ -109,6 +110,9 @@ const QUESTIONS = {
     const fields = many(entries) ? ` on each, with ${gangList(entries)}` : `, ${gangList(entries)}`;
     return `${what}: if so set "role": "scene"${fields}.`;
   },
+  icon: (entries) =>
+    `${looks(entries, 'an icon', 'icons')}: set "role": "icon"${each(entries)} to record ${many(entries) ? 'them' : 'it'}; ` +
+    'icons are not supported yet.',
   backlight: (entries) =>
     `${looks(entries, 'the backlight', 'backlight settings')}: if so set "role": "backlight"` +
     `${many(entries) ? ' on one of them' : ''}.`,
@@ -159,6 +163,47 @@ export function roleQuestions(datapoints, maxlens, wanted = () => true) {
     return BY_PREFIX.includes(kind) ? `${kind} ${prefix}` : kind;
   };
   return groupBy(asked, key).map((group) => QUESTIONS[group[0].kind](group, {maxlens, switches, numberedSwitches}));
+}
+
+const ACCESS_WORDS = {ro: 'read-only', wo: 'write-only', rw: 'read and write'};
+
+/** What a DP becomes in Home Assistant by its type alone. */
+function entityWords({type, access, values}) {
+  const only = access === 'ro';
+  switch (type) {
+    case 'bool':
+      return only ? 'a binary sensor' : 'a switch';
+    case 'value':
+      return only ? 'a number sensor' : 'a number';
+    case 'enum':
+      if (only) return 'a choice sensor';
+      return values.length === 1 ? 'a button' : 'a choice';
+    default:
+      return only ? 'a text sensor' : 'a text field';
+  }
+}
+
+function outcome(dp) {
+  const {role, gang, type} = dp;
+  if (role === 'icon') return 'its role is icon. Icons are not supported yet, so it will not appear in Home Assistant.';
+  if (role === 'scene') return `its role is scene. It will appear as the trigger scene_${gang}.`;
+  if (role === 'cover_control' || role === 'cover_position') return `its role is ${role}. It will appear as part of the cover.`;
+  if (role) return `its role is ${role}. It will appear as ${propertyOf(dp)}.`;
+  if (type === 'raw' || type === 'bitmap') return 'no role is set, so it will not appear in Home Assistant.';
+  const appears = `It will appear as ${entityWords(dp)} named ${propertyOf(dp)}.`;
+  return dp.property === undefined ? `no role fits. ${appears} Set "property" to rename it.` : `no role is set. ${appears}`;
+}
+
+/**
+ * One line for each DP that no question is about, saying what it will become.
+ * @param {object[]} datapoints
+ * @param {string[]} questions the questions that are open
+ */
+export function outcomesOf(datapoints, questions) {
+  const asked = new Set(questions.flatMap(idsAsked));
+  return datapoints
+    .filter(({id}) => !asked.has(id))
+    .map((dp) => `DP ${dp.id} (${dp.code}), ${dp.type}, ${ACCESS_WORDS[dp.access]}: ${outcome(dp)}`);
 }
 
 /** @param {{dp: {id: number, code: string}, missing: 'scale'|'unit'}[]} gaps value DPs an export leaves open */

@@ -130,6 +130,9 @@ export async function dependsOnName(model) {
   const quoted = new RegExp(`(["'\`])${escaped}\\1`);
   const key = new RegExp(`(^|[\\s{,])${escaped}:`);
   const usesModel = (line) => /\.model\b/.test(line) && (quoted.test(line) || key.test(line));
+  // A legacy converter may only be named after a device, as in "ZVG1: {cluster: …}", and log under that name.
+  const converter = new RegExp(`^\\s*${escaped}: \\{`);
+  const isConverter = (line, next) => converter.test(line) && next.some((each) => /^\s*(cluster|key):/.test(each));
   // Outside the device files a model name is there to be compared with, unless it is a Zigbee model.
   const mentions = (line) => (quoted.test(line) && !line.includes('modelID')) || new RegExp(`^\\s*${escaped}:`).test(line);
 
@@ -138,19 +141,29 @@ export async function dependsOnName(model) {
     const files = (await readdir(new URL(folder, root))).filter((file) => file.endsWith('.js'));
     for (const file of files) {
       const lines = (await readFile(new URL(`${folder}${file}`, root), 'utf8')).split('\n');
-      if (lines.some((line) => !/^\s*(\/\/|\*)/.test(line) && matches(line))) return true;
+      const depends = (line, i) =>
+        !/^\s*(\/\/|\*)/.test(line) && !line.includes('firstDpValue(') && matches(line) &&
+        !isConverter(line, lines.slice(i + 1, i + 4));
+      if (lines.some(depends)) return true;
     }
   }
   return false;
 }
 
 const LIBRARY = `zigbee-herdsman-converters ${library.version}`;
-const NOT_UPSTREAM = `Not in ${LIBRARY}. Write a new definition.`;
+const ALL_DP_MODEL = 'TS0601';
+
+/** A device the library does not have is for this kit only when every feature of it is a Tuya DP. */
+const notUpstream = (zigbeeModel) =>
+  zigbeeModel === ALL_DP_MODEL
+    ? `Not in ${LIBRARY}. Write a new definition.`
+    : `Not in ${LIBRARY}. This is a standard-cluster device (Zigbee model ${zigbeeModel}), which this kit does not ` +
+      'define. Report it for manual handling.';
 
 /** The lines that answer for one fingerprint, and whether a person has to handle the device. */
-async function answerFor(found) {
+async function answerFor(found, zigbeeModel) {
   const lines = [];
-  if (!found) lines.push(NOT_UPSTREAM);
+  if (!found) lines.push(notUpstream(zigbeeModel));
   else if (found.alternatives) {
     lines.push(
       `${LIBRARY} has more than one answer for this device:`,
@@ -176,6 +189,9 @@ async function answerFor(found) {
   return {text: lines.join('\n'), byHand};
 }
 
+const dropQuestions = (model) =>
+  `Delete "openQuestions" from datapoints/${model}.json: a reused device does not use the datapoints they are about.`;
+
 /** What to change in the kit to reuse the upstream device. */
 function nextSteps({model, openQuestions = []}, {vendor, model: upstreamModel}) {
   return [
@@ -187,9 +203,7 @@ function nextSteps({model, openQuestions = []}, {vendor, model: upstreamModel}) 
     "   import {brandedReuse} from '../lib/reuse.mjs';",
     '',
     '   export default await brandedReuse(spec);',
-    ...(openQuestions.length
-      ? [`3. Delete "openQuestions" from datapoints/${model}.json: a reused device does not use the datapoints they are about.`]
-      : []),
+    ...(openQuestions.length ? [`3. ${dropQuestions(model)}`] : []),
   ];
 }
 
@@ -208,7 +222,7 @@ async function checkSpec(spec) {
   const results = [];
   for (const name of spec.manufacturerNames) {
     const found = await findUpstream(spec.zigbeeModel, name);
-    results.push({name, found, ...(await answerFor(found))});
+    results.push({name, found, ...(await answerFor(found, spec.zigbeeModel))});
   }
   const [{found, text, byHand}] = results;
   if (results.some((each) => each.text !== text)) {
@@ -219,7 +233,11 @@ async function checkSpec(spec) {
   }
   if (!found || byHand) return [text];
   if (upstreamChoices(found).some((each) => isChosen(spec, each))) {
-    return [text, ...(found.alternatives ? [`The spec has chosen ${spec.reuse.vendor} ${spec.reuse.model}.`] : [])];
+    return [
+      text,
+      ...(found.alternatives ? [`The spec has chosen ${spec.reuse.vendor} ${spec.reuse.model}.`] : []),
+      ...(spec.openQuestions?.length ? [dropQuestions(spec.model)] : []),
+    ];
   }
   return [text, ...nextSteps(spec, found.alternatives ? {vendor: '<vendor>', model: '<model>'} : found)];
 }
@@ -251,7 +269,7 @@ async function main(args) {
   quietLibrary();
   if (!values.model) {
     if (positionals[1] === PLACEHOLDER_MANUFACTURER) return refusePlaceholder(positionals.join(' '));
-    console.log((await answerFor(await findUpstream(...positionals))).text);
+    console.log((await answerFor(await findUpstream(...positionals), positionals[0])).text);
     return;
   }
 

@@ -35,6 +35,14 @@ test('the template takes both tables from npm run docs-table and has none of its
   assert.doesNotMatch(visible, /^\|/m);
 });
 
+test('the template says what a placeholder fingerprint assumes, and what to do about it', () => {
+  const [, fingerprint] = visible.match(/^## Fingerprint$([\s\S]*?)^## /m);
+  assert.ok(fingerprint.replaceAll('\n', ' ').includes(
+    'Placeholder. Assumed to be an all-DP (TS0601) device; not confirmed. When the device is paired: put its Zigbee ' +
+      'model and manufacturer name in the spec, run `npm run check-upstream -- --model <model>`, and rebuild.',
+  ), fingerprint);
+});
+
 test('the template ends with the closing sentence of the checklist', () => {
   assert.ok(visible.endsWith('\nOnly a person who has done every line may change Status to verified.\n'));
 });

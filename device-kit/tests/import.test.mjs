@@ -222,6 +222,21 @@ test('without a Zigbee model the fingerprint is a placeholder and it asks', asyn
   }
 });
 
+const UNTIL = 'Until both are known, do not expect the converter to match the real device.';
+
+test('the fingerprint question says what is a placeholder and what is an assumption', async () => {
+  const ask = async (options) => {
+    const {questions} = await importFile(fixture('template.csv'), {model: 'demo', root: await kitRoot(), ...options});
+    return questions.at(-1);
+  };
+  const start = 'What are the zigbeeModel and manufacturerName of demo? Zigbee2MQTT shows both when the device joins.';
+  const name = 'The manufacturer name _TZE200_placeholder in the spec is a placeholder.';
+  const zigbeeModel = 'The Zigbee model TS0601 in the spec is an assumption: that every feature of the device is a Tuya DP.';
+  assert.equal(await ask({}), `${start} ${name} ${zigbeeModel} ${UNTIL}`);
+  assert.equal(await ask({manufacturers: ['_TZE200_abc']}), `${start} ${zigbeeModel} ${UNTIL}`);
+  assert.equal(await ask({zigbeeModel: 'TS0601'}), `${start} ${name} ${UNTIL}`);
+});
+
 test('does not overwrite a spec without force', async () => {
   const root = await kitRoot();
   const file = join(root, 'datapoints', 'demo.json');
@@ -277,6 +292,65 @@ for (const [what, rows, question] of PATTERNS) {
     for (const field of ROLE_FIELDS) assert.equal(datapoints[0][field], undefined, field);
   });
 }
+
+test('asks about a DP that looks like an icon, and about several together', () => {
+  const end = 'icons are not supported yet.';
+  assert.deepEqual(importExport(model([111, 'icon_1', 'raw'], [5, 'icon_name_1', 'string']), 'json').questions, [
+    `DP 5 (icon_name_1) looks like a screen label: if so set "role": "label" or "scene_label", "gang": 1, ${LABEL_FIELDS}.`,
+    `DP 111 (icon_1) looks like an icon: set "role": "icon" to record it; ${end}`,
+  ]);
+  assert.deepEqual(importExport(model([111, 'icon_1', 'raw'], [112, 'icon_2', 'raw']), 'json').questions, [
+    `DPs 111-112 (icon_1, icon_2) look like icons: set "role": "icon" on each to record them; ${end}`,
+  ]);
+});
+
+test('says what becomes of every DP it asks nothing about', () => {
+  const said = (rows) => importExport(csv(...rows), 'csv').outcomes;
+  assert.deepEqual(said([
+    '1,switch_1,,bool,rw,,,,,,,,,,,',
+    '2,child_lock,,bool,rw,,,,,,,,,,,',
+    '3,door,,bool,ro,,,,,,,,,,,',
+    '4,timer,,value,rw,0,10,0,s,,,,,,,',
+    '5,temp_current,,value,ro,-200,600,1,°C,,,,,,,',
+    '6,indicator,,enum,rw,,,,,a|b,,,,,,',
+    '7,phase,,enum,ro,,,,,a|b,,,,,,',
+    '8,find,,enum,wo,,,,,go,,,,,,',
+    '9,note,,string,rw,,,,,,,,,,,',
+    '10,serial,,string,ro,,,,,,,,,,,',
+    '11,fault,,bitmap,ro,,,,,,,,,,,',
+    '12,mode_1,,enum,rw,,,,,a|b,,1,mode,,,',
+    '13,name_1,,string,rw,,,,,,label,1,,utf8,12,bytes',
+    '14,scene_2,,enum,ro,,,,,a,scene,2,,,,',
+    '15,picture,,raw,rw,,,,,,icon,,,,,',
+    '16,go,,enum,rw,,,,,open|stop|close,cover_control,,,,,',
+  ]), [
+    'DP 2 (child_lock), bool, read and write: no role fits. It will appear as a switch named child_lock. Set "property" to rename it.',
+    'DP 3 (door), bool, read-only: no role fits. It will appear as a binary sensor named door. Set "property" to rename it.',
+    'DP 4 (timer), value, read and write: no role fits. It will appear as a number named timer. Set "property" to rename it.',
+    'DP 5 (temp_current), value, read-only: no role fits. It will appear as a number sensor named temp_current. Set "property" to rename it.',
+    'DP 6 (indicator), enum, read and write: no role fits. It will appear as a choice named indicator. Set "property" to rename it.',
+    'DP 7 (phase), enum, read-only: no role fits. It will appear as a choice sensor named phase. Set "property" to rename it.',
+    'DP 8 (find), enum, write-only: no role fits. It will appear as a button named find. Set "property" to rename it.',
+    'DP 9 (note), string, read and write: no role fits. It will appear as a text field named note. Set "property" to rename it.',
+    'DP 10 (serial), string, read-only: no role fits. It will appear as a text sensor named serial. Set "property" to rename it.',
+    'DP 11 (fault), bitmap, read-only: no role is set, so it will not appear in Home Assistant.',
+    'DP 12 (mode_1), enum, read and write: no role is set. It will appear as a choice named mode_l1.',
+    'DP 13 (name_1), string, read and write: its role is label. It will appear as name_l1.',
+    'DP 14 (scene_2), enum, read-only: its role is scene. It will appear as the trigger scene_2.',
+    'DP 15 (picture), raw, read and write: its role is icon. Icons are not supported yet, so it will not appear in Home Assistant.',
+    'DP 16 (go), enum, read and write: its role is cover_control. It will appear as part of the cover.',
+  ]);
+});
+
+test('every DP of an export is either asked about or described', async () => {
+  const root = await kitRoot();
+  const file = join(root, 'export.json');
+  await writeFile(file, model([1, 'switch_1'], [2, 'child_lock'], [111, 'icon_1', 'raw'], [120, 'fault', 'bitmap']));
+  const {stdout} = await run(file, '--model', 'demo', '--out', root);
+  for (const id of [1, 111]) assert.match(stdout, new RegExp(`^Ask the developer: DP ${id} `, 'm'));
+  for (const id of [2, 120]) assert.match(stdout, new RegExp(`^DP ${id} `, 'm'));
+  assert.ok(stdout.indexOf('DP 2 (child_lock)') > stdout.lastIndexOf('Ask the developer:'), stdout);
+});
 
 test('asks one question for the DPs of one kind, naming them all', () => {
   const rows = [
@@ -361,7 +435,7 @@ test('the command line prints what it wrote and what to ask', async () => {
     '--manufacturer', '_TZE200_b', '--zigbee-model', 'TS0601', '--out', root);
   assert.match(stdout, /demo\.json/);
   assert.match(stdout, /Ask the developer: DP 103 \(name_1\)/);
-  assert.match(stdout, /saved in .*demo\.json under "openQuestions".*npm run build refuses/);
+  assert.match(stdout, /saved in .*demo\.json under "openQuestions".*npm run build skips/);
   assert.ok(stdout.endsWith(
     'The roles the kit knows: switch, label, scene_label, scene, backlight, power, current, voltage, energy, ' +
       'cover_control, cover_position, icon.\n',

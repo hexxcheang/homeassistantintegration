@@ -122,6 +122,13 @@ test('finds code that depends on a model name, and not mere definitions of it', 
   }
 });
 
+test('a converter object named after a model is not code that depends on it', async () => {
+  for (const model of ['TS0222', 'SA12IZL', 'ZVG1']) assert.equal(await dependsOnName(model), false, model);
+  const {stdout} = await run('TS0222', '_TYZB01_4mdqxxnn');
+  assert.match(stdout, /^Already supported upstream as /);
+  assert.doesNotMatch(stdout, /manual handling/);
+});
+
 test('finds nothing for an unknown fingerprint', async () => {
   assert.equal(await findUpstream('TS0601', '_TZE200_maxsenex1'), null);
 });
@@ -129,6 +136,15 @@ test('finds nothing for an unknown fingerprint', async () => {
 test('the command line answers for a Zigbee model and a manufacturer name', async () => {
   assert.deepEqual(await run('TS0601', '_TZE284_atuj3i0w'), {code: 0, stdout: M8PRO, stderr: ''});
   assert.deepEqual(await run('TS0601', '_TZE200_maxsenex1'), {code: 0, stdout: NOT_UPSTREAM, stderr: ''});
+});
+
+test('a standard-cluster device that is not upstream is for manual handling', async () => {
+  const stdout =
+    'Not in zigbee-herdsman-converters 26.139.0. This is a standard-cluster device (Zigbee model TS9999), which this kit ' +
+    'does not define. Report it for manual handling.\n';
+  assert.deepEqual(await run('TS9999', '_TZ3000_maxsenreal'), {code: 0, stdout, stderr: ''});
+  const root = await kit({zigbeeModel: 'TS9999', manufacturerNames: ['_TZ3000_maxsenreal']});
+  assert.deepEqual(await run('--model', 'demo', '--root', root), {code: 0, stdout, stderr: ''});
 });
 
 test('--model reads the spec, and says what to do next for a supported device', async () => {
@@ -156,6 +172,12 @@ test('--model also asks to clear open questions, which would stop the build', as
 test('--model gives no next steps when they are done, or when there is nothing upstream', async () => {
   const done = await kit({reuse: {vendor: 'Tuya', model: 'M8Pro'}});
   assert.equal((await run('--model', 'demo', '--root', done)).stdout, M8PRO);
+  // A newer export can bring questions back into the spec of a reused device.
+  const asked = await kit({reuse: {vendor: 'Tuya', model: 'M8Pro'}, openQuestions: ['Is DP 1 the switch?']});
+  assert.equal(
+    (await run('--model', 'demo', '--root', asked)).stdout,
+    `${M8PRO}Delete "openQuestions" from datapoints/demo.json: a reused device does not use the datapoints they are about.\n`,
+  );
   const unknown = await kit({manufacturerNames: ['_TZE200_maxsenex1']});
   assert.deepEqual(await run('--model', 'demo', '--root', unknown), {code: 0, stdout: NOT_UPSTREAM, stderr: ''});
 });

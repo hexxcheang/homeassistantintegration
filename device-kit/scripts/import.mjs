@@ -4,9 +4,9 @@ import {copyFile, mkdir, readFile, stat, writeFile} from 'node:fs/promises';
 import {dirname, extname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
-import {datapointProblems, modelNameProblem, SpecError, validateSpec} from '../src/lib/spec.mjs';
+import {datapointProblems, modelNameProblem, PLACEHOLDER_MANUFACTURER, SpecError, validateSpec} from '../src/lib/spec.mjs';
 import {HAND_FIELDS, mergeDatapoints, stillOpen} from './merge.mjs';
-import {roleQuestions, ROLES_LINE, valueQuestions} from './questions.mjs';
+import {outcomesOf, roleQuestions, ROLES_LINE, valueQuestions} from './questions.mjs';
 
 const KIT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -218,12 +218,14 @@ function readExport(text, kind) {
 /**
  * @param {string} text the raw export
  * @param {'json'|'csv'} kind
- * @returns {{datapoints: object[], questions: string[]}}
+ * @returns {{datapoints: object[], questions: string[], outcomes: string[]}} `outcomes` says what becomes of
+ *   each DP without a question
  * @throws {SpecError} listing every problem in the export
  */
 export function importExport(text, kind) {
   const {datapoints, notes, gaps, maxlens} = readExport(text, kind);
-  return {datapoints, questions: [...notes, ...valueQuestions(gaps), ...roleQuestions(datapoints, maxlens)]};
+  const questions = [...notes, ...valueQuestions(gaps), ...roleQuestions(datapoints, maxlens)];
+  return {datapoints, questions, outcomes: outcomesOf(datapoints, questions)};
 }
 
 /** The spec that is already there, or null. */
@@ -280,6 +282,19 @@ async function earlierExport(root, model, rawFile) {
   }
 }
 
+// The Zigbee model of a device whose every feature is a Tuya DP.
+const ASSUMED_MODEL = 'TS0601';
+
+function fingerprintQuestion(model, {zigbeeModel, manufacturerNames}, {assumed}) {
+  return [
+    `What are the zigbeeModel and manufacturerName of ${model}? Zigbee2MQTT shows both when the device joins.`,
+    manufacturerNames.includes(PLACEHOLDER_MANUFACTURER) &&
+      `The manufacturer name ${PLACEHOLDER_MANUFACTURER} in the spec is a placeholder.`,
+    assumed && `The Zigbee model ${zigbeeModel} in the spec is an assumption: that every feature of the device is a Tuya DP.`,
+    'Until both are known, do not expect the converter to match the real device.',
+  ].filter(Boolean).join(' ');
+}
+
 /** The fingerprint to write: what the command line gives, else what the spec had. */
 function fingerprint(old, zigbeeModel, manufacturers) {
   const given = Boolean(zigbeeModel) || manufacturers.length > 0;
@@ -287,8 +302,8 @@ function fingerprint(old, zigbeeModel, manufacturers) {
   let placeholder = !complete;
   if (old) placeholder = given ? old.fingerprintPlaceholder && !complete : old.fingerprintPlaceholder;
   return {
-    zigbeeModel: zigbeeModel ?? old?.zigbeeModel ?? 'TS0601',
-    manufacturerNames: manufacturers.length ? manufacturers : (old?.manufacturerNames ?? ['_TZE200_placeholder']),
+    zigbeeModel: zigbeeModel ?? old?.zigbeeModel ?? ASSUMED_MODEL,
+    manufacturerNames: manufacturers.length ? manufacturers : (old?.manufacturerNames ?? [PLACEHOLDER_MANUFACTURER]),
     fingerprintPlaceholder: placeholder,
   };
 }
@@ -332,10 +347,7 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
   // The fingerprint question is not saved: "fingerprintPlaceholder" already records it.
   const questions = [...openQuestions];
   if (print.fingerprintPlaceholder) {
-    questions.push(
-      `What are the zigbeeModel and manufacturerName of ${model}? Zigbee2MQTT shows both when the device joins. ` +
-        'Until both are given, the spec has a placeholder fingerprint and may not match the real device.',
-    );
+    questions.push(fingerprintQuestion(model, print, {assumed: !zigbeeModel && print.zigbeeModel === ASSUMED_MODEL}));
   }
 
   const {openQuestions: _, datapoints: __, ...top} = old ?? {};
@@ -357,7 +369,9 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
   await writeFile(specFile, `${JSON.stringify(spec, null, 2)}\n`);
   const sourceFile = join(root, 'src', 'devices', `${model}.mjs`);
   const sourceWritten = await writeSource(sourceFile, spec);
-  return {specFile, rawCopy, sourceFile, sourceWritten, questions, openQuestions, changes: old ? merged.changes : []};
+  // A reused device takes nothing from its datapoints.
+  const outcomes = spec.reuse ? [] : outcomesOf(spec.datapoints, openQuestions);
+  return {specFile, rawCopy, sourceFile, sourceWritten, questions, openQuestions, outcomes, changes: old ? merged.changes : []};
 }
 
 /** Writes the source file that builds the spec, unless there is one. Returns whether it did. */
@@ -404,7 +418,8 @@ async function main(args) {
 
   // npm runs scripts from the kit's folder; a path the developer typed is relative to where they were.
   const from = process.env.npm_lifecycle_event === 'import' ? process.env.INIT_CWD : undefined;
-  const {specFile, rawCopy, sourceFile, sourceWritten, questions, openQuestions, changes} = await importFile(resolve(from ?? process.cwd(), positionals[0]), {
+  const rawFile = resolve(from ?? process.cwd(), positionals[0]);
+  const {specFile, rawCopy, sourceFile, sourceWritten, questions, openQuestions, outcomes, changes} = await importFile(rawFile, {
     model: values.model,
     name: values.name,
     zigbeeModel: values['zigbee-model'],
@@ -416,10 +431,11 @@ async function main(args) {
   console.log(sourceWritten ? `Wrote ${sourceFile}, which builds the device from its spec.` : `Kept ${sourceFile} as it is.`);
   for (const change of changes) console.log(change);
   for (const question of questions) console.log(`Ask the developer: ${question}`);
+  for (const outcome of outcomes) console.log(outcome);
   if (openQuestions.length) {
     console.log(
       `The questions about the datapoints are saved in ${specFile} under "openQuestions". Delete each one once it ` +
-        'is answered, also when the answer is no: npm run build refuses the model until then.',
+        'is answered, also when the answer is no: npm run build skips the model until then.',
     );
   }
   console.log(ROLES_LINE);

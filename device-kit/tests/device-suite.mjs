@@ -173,7 +173,9 @@ export function deviceSuite(model, extra) {
     const {definition, device} = await open();
     assertTable(page, spec, exposesOf(definition, device));
     if (spec.fictional) assert.equal(page.split('\n')[0], '**Fictional example: not a real Maxsen product.**');
-    if (spec.fingerprintPlaceholder) assert.match(page, /placeholder/);
+    if (spec.fingerprintPlaceholder) {
+      assert.match(page, /^Placeholder\. /m, 'under "## Fingerprint", start a line with "Placeholder.", as the template does');
+    }
     if (spec.reuse) return;
     const notSupported = page.match(/^## Not yet supported$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1];
     assert.ok(notSupported, 'the page needs a "## Not yet supported" section');

@@ -109,6 +109,12 @@ for (const [title, change, text] of faults) {
   test(`refuses ${title}`, () => assertProblem(change, text));
 }
 
+test('several DPs may be icons, one for each gang', () => {
+  const spec = example();
+  for (const id of [111, 112]) spec.datapoints.push({id, code: `icon_${id}`, name: 'Icon', type: 'raw', access: 'rw', role: 'icon'});
+  assert.equal(validateSpec(spec), spec);
+});
+
 const reuseExample = () => ({
   ...example(),
   datapoints: undefined,

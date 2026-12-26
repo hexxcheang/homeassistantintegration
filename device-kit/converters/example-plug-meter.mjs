@@ -30,6 +30,7 @@ var example_plug_meter_default = {
       min: 0,
       max: 86400,
       scale: 0,
+      step: 1,
       unit: "s",
       property: "countdown"
     },
@@ -42,6 +43,7 @@ var example_plug_meter_default = {
       min: 0,
       max: 5e6,
       scale: 2,
+      step: 1,
       unit: "kW\xB7h",
       role: "energy"
     },
@@ -54,6 +56,7 @@ var example_plug_meter_default = {
       min: 0,
       max: 16e3,
       scale: 3,
+      step: 1,
       unit: "A",
       role: "current"
     },
@@ -66,6 +69,7 @@ var example_plug_meter_default = {
       min: 0,
       max: 4e4,
       scale: 1,
+      step: 1,
       unit: "W",
       role: "power"
     },
@@ -78,6 +82,7 @@ var example_plug_meter_default = {
       min: 0,
       max: 3e3,
       scale: 1,
+      step: 1,
       unit: "V",
       role: "voltage"
     },
@@ -264,6 +269,7 @@ function datapointProblems(datapoints) {
       if (!Number.isInteger(dp.scale) || dp.scale < 0) {
         say("is a value and needs scale, the number of decimal places (0 or more).");
       }
+      if (dp.step !== void 0 && !isCount(dp.step)) say(`has step '${dp.step}'; use a whole number from 1, or remove it.`);
       if (typeof dp.unit !== "string") say("is a value and needs unit, which may be empty ('').");
     }
     if (dp.type === "enum") {
@@ -390,19 +396,27 @@ var plainText = (dp) => ({
   },
   from: (value) => value
 });
-function assertInRange(dp, value) {
+function assertAllowed(dp, value) {
   const raw = value * 10 ** dp.scale;
   const noise = 1e-6;
-  if (Number.isFinite(value) && raw >= dp.min - noise && raw <= dp.max + noise) return;
+  const subject = `'${propertyOf(dp)}' (DP ${dp.id})`;
+  if (!(Number.isFinite(value) && raw >= dp.min - noise && raw <= dp.max + noise)) {
+    throw new Error(
+      `${subject} takes a number from ${scaled(dp, dp.min)} to ${scaled(dp, dp.max)}, not ${shown(value)}.`
+    );
+  }
+  if (dp.step === void 0) return;
+  const offset = raw - dp.min;
+  if (Math.abs(offset - Math.round(offset / dp.step) * dp.step) <= noise) return;
   throw new Error(
-    `'${propertyOf(dp)}' (DP ${dp.id}) takes a number from ${scaled(dp, dp.min)} to ${scaled(dp, dp.max)}, not ${shown(value)}.`
+    `${subject} goes in steps of ${scaled(dp, dp.step)} from ${scaled(dp, dp.min)}, so it cannot be ${shown(value)}.`
   );
 }
 function numberConverter(dp) {
   const { to, from } = divideBy(10 ** dp.scale);
   return {
     to: (value) => {
-      assertInRange(dp, value);
+      assertAllowed(dp, value);
       return to(value);
     },
     from
@@ -414,7 +428,7 @@ function byType(dp, name) {
     case "bool":
       return { expose: e.binary(name, access, "ON", "OFF"), converter: onOff };
     case "value": {
-      const expose = e.numeric(name, access).withValueMin(scaled(dp, dp.min)).withValueMax(scaled(dp, dp.max)).withValueStep(scaled(dp, 1));
+      const expose = e.numeric(name, access).withValueMin(scaled(dp, dp.min)).withValueMax(scaled(dp, dp.max)).withValueStep(scaled(dp, dp.step ?? 1));
       return { expose: withUnit(expose, dp), converter: numberConverter(dp) };
     }
     case "enum":
@@ -464,7 +478,7 @@ function positionConverter(dp) {
   const divide = divideBy(10 ** dp.scale);
   return {
     to: (value, meta) => {
-      assertInRange(dp, value);
+      assertAllowed(dp, value);
       return divide.to(coverPosition.to(value, meta));
     },
     from: (value, ...context) => coverPosition.from(divide.from(value), ...context)

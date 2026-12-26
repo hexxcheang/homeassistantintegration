@@ -93,6 +93,8 @@ const faults = [
   ['a label in the wrong type', (s, d) => (d[1].encoding = 'utf8-raw'), 'needs a DP of type raw'],
   ['a value without limits', (s, d) => delete d[2].min, 'DP 19 is a value and needs min'],
   ['a scale that is not a whole number', (s, d) => (d[2].scale = 0.1), 'DP 19 is a value and needs scale'],
+  ['a step of zero', (s, d) => (d[2].step = 0), "DP 19 has step '0'; use a whole number from 1, or remove it."],
+  ['a step that is not a whole number', (s, d) => (d[2].step = 0.5), "DP 19 has step '0.5'"],
   ['an enum without values', (s, d) => delete d[3].values, 'DP 37 is an enum and needs values'],
   ['a model name with a space', (s) => (s.model = 'example sw4'), "model name 'example sw4'"],
   ['a fictional spec with a real-looking name', (s) => (s.manufacturerNames = ['_TZE200_abcd1234']),

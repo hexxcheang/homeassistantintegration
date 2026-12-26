@@ -263,6 +263,43 @@ test('the limits themselves are allowed, whatever the arithmetic noise', async (
   assert.deepEqual(await (await open(spec)).set({offset: 0.1 + 0.2}), [frame.value(9, 3)]);
 });
 
+/** The meter with a setpoint of 5 to 35 °C in steps of 0.5, and a value whose steps do not start at 0. */
+async function stepped() {
+  const spec = await readSpec('example-meter');
+  const setpoint = {type: 'value', access: 'rw', unit: '°C', scale: 1, step: 5};
+  spec.datapoints.push(
+    {id: 40, code: 'setpoint', name: 'Setpoint', ...setpoint, min: 50, max: 350},
+    {id: 42, code: 'odd', name: 'Odd', ...setpoint, scale: 0, min: 1, max: 100},
+  );
+  return open(spec);
+}
+
+test('a step is offered to Home Assistant with its decimal places', async () => {
+  const {setpoint, odd, offset} = shape((await stepped()).definition);
+  assert.deepEqual([setpoint.value_step, odd.value_step, offset.value_step], [0.5, 5, 0.1]);
+});
+
+test('a value on a step is sent, and one between two steps is refused with nothing sent', async () => {
+  const device = await stepped();
+  assert.deepEqual(await device.set({setpoint: 21.5}), [frame.value(40, 215)]);
+  assert.deepEqual(await device.set({setpoint: 35}), [frame.value(40, 350)]);
+  assert.deepEqual(await device.set({odd: 6}), [frame.value(42, 6)]);
+  const sent = device.device.endpoints[0].calls.length;
+  await assert.rejects(device.set({setpoint: 21.3}), {
+    message: "'setpoint' (DP 40) goes in steps of 0.5 from 5, so it cannot be 21.3.",
+  });
+  await assert.rejects(device.set({odd: 5}), {message: "'odd' (DP 42) goes in steps of 5 from 1, so it cannot be 5."});
+  assert.equal(device.device.endpoints[0].calls.length, sent);
+});
+
+test('a cover position keeps to its step', async () => {
+  const spec = structuredClone(coverSpec);
+  spec.datapoints[2].step = 10;
+  const device = await open(spec);
+  assert.deepEqual(await device.set({position: 40}), [frame.value(3, 40)]);
+  await assert.rejects(device.set({position: 45}), /'position' \(DP 3\) goes in steps of 10 from 0, so it cannot be 45\./);
+});
+
 test('an enum index the spec does not list costs no other state', async () => {
   // Not even as an undefined value: Zigbee2MQTT would let that wipe the state it has.
   assert.deepEqual(await screen.report(frame.enum(18, 9), frame.bool(24, true)), {state_l1: 'ON'});

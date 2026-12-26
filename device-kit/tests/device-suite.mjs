@@ -12,6 +12,11 @@ import {frame, loadConverter, mockDevice, report, resolve, set, withDefinitions}
 
 const kitFile = (path) => new URL(`../${path}`, import.meta.url);
 
+/** The middle of a value DP's range, in device units and on one of its steps. */
+function middleOf({min, max, step = 1}) {
+  return min + Math.round((max - min) / 2 / step) * step;
+}
+
 /** A value the DP accepts: what Home Assistant would send. */
 function sampleValue(dp) {
   if (dp.role === 'label' || dp.role === 'scene_label') return 'A';
@@ -19,7 +24,7 @@ function sampleValue(dp) {
     case 'bool':
       return 'ON';
     case 'value':
-      return Math.round((dp.min + dp.max) / 2) / 10 ** dp.scale;
+      return middleOf(dp) / 10 ** dp.scale;
     case 'enum':
       return dp.role === 'cover_control' ? dp.values[0].toUpperCase() : dp.values[0];
     default:
@@ -33,7 +38,7 @@ function sampleReport(dp) {
     case 'bool':
       return frame.bool(dp.id, true);
     case 'value':
-      return frame.value(dp.id, Math.round((dp.min + dp.max) / 2));
+      return frame.value(dp.id, middleOf(dp));
     case 'enum':
       return frame.enum(dp.id, 0);
     case 'raw':

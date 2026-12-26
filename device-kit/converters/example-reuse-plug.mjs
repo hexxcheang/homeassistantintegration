@@ -144,6 +144,7 @@ function datapointProblems(datapoints) {
       if (!Number.isInteger(dp.scale) || dp.scale < 0) {
         say("is a value and needs scale, the number of decimal places (0 or more).");
       }
+      if (dp.step !== void 0 && !isCount(dp.step)) say(`has step '${dp.step}'; use a whole number from 1, or remove it.`);
       if (typeof dp.unit !== "string") say("is a value and needs unit, which may be empty ('').");
     }
     if (dp.type === "enum") {

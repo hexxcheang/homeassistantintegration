@@ -35,12 +35,12 @@ function problemsFrom(source, kind = 'json') {
 }
 
 const FOUR = [
-  {id: 19, code: 'cur_power', name: 'cur_power', type: 'value', access: 'ro', min: 0, max: 50000, scale: 1, unit: 'W'},
+  {id: 19, code: 'cur_power', name: 'cur_power', type: 'value', access: 'ro', min: 0, max: 50000, scale: 1, step: 1, unit: 'W'},
   {id: 24, code: 'switch_1', name: 'switch_1', type: 'bool', access: 'rw'},
   {id: 37, code: 'indicator', name: 'indicator', type: 'enum', access: 'rw', values: ['status', 'position', 'off']},
   {id: 103, code: 'name_1', name: 'name_1', type: 'string', access: 'rw'},
 ];
-const HEADER = 'id,code,name,type,access,min,max,scale,unit,values,role,gang,property,encoding,maxLength,maxUnit';
+const HEADER = 'id,code,name,type,access,min,max,scale,step,unit,values,role,gang,property,encoding,maxLength,maxUnit';
 const csv = (...rows) => [HEADER, ...rows, ''].join('\n');
 const scaleQuestion = (dp) => `${dp} has no scale in the export: is its value shifted by any decimal places?`;
 const LABEL_FIELDS =
@@ -94,8 +94,8 @@ test('says which data model actions and events it leaves out', () => {
 });
 
 test('the CSV reader takes quoted text, a BOM and Windows line ends, and carries roles', () => {
-  const row = '103,name_1,"Name, ""left""",string,rw,,,,,,label,1,,utf8,12,chars';
-  const {datapoints, questions} = importExport(`\uFEFF${HEADER}\r\n${row}\r\n,,,,,,,,,,,,,,,\r\n`, 'csv');
+  const row = '103,name_1,"Name, ""left""",string,rw,,,,,,,label,1,,utf8,12,chars';
+  const {datapoints, questions} = importExport(`\uFEFF${HEADER}\r\n${row}\r\n,,,,,,,,,,,,,,,,\r\n`, 'csv');
   assert.deepEqual(questions, []);
   assert.deepEqual(datapoints, [{id: 103, code: 'name_1', name: 'Name, "left"', type: 'string', access: 'rw',
     role: 'label', gang: 1, encoding: 'utf8', maxLength: 12, maxUnit: 'chars'}]);
@@ -125,7 +125,7 @@ test('asks about a missing scale in a device specification', () => {
 });
 
 test('asks about a blank scale and a blank unit in the CSV', () => {
-  const {datapoints, questions} = importExport(csv('19,cur_power,,value,ro,0,10,,,,,,,,,'), 'csv');
+  const {datapoints, questions} = importExport(csv('19,cur_power,,value,ro,0,10,,,,,,,,,,'), 'csv');
   assert.equal(datapoints[0].scale, 0);
   assert.equal(datapoints[0].unit, '');
   assert.deepEqual(questions, [
@@ -136,20 +136,20 @@ test('asks about a blank scale and a blank unit in the CSV', () => {
 });
 
 test('a role-less DP with a gang and a property comes in by CSV', () => {
-  const {datapoints} = importExport(csv('5,mode_2,,enum,rw,,,,,a|b,,2,mode,,,'), 'csv');
+  const {datapoints} = importExport(csv('5,mode_2,,enum,rw,,,,,,a|b,,2,mode,,,'), 'csv');
   assert.deepEqual(datapoints, [
     {id: 5, code: 'mode_2', name: 'mode_2', type: 'enum', access: 'rw', values: ['a', 'b'], gang: 2, property: 'mode'},
   ]);
 });
 
 test('an inch mark inside an unquoted cell is only a character', () => {
-  const rows = ['1,one,3" screen,bool,rw,,,,,,,,,,,', '2,two,4" screen,bool,rw,,,,,,,,,,,'];
+  const rows = ['1,one,3" screen,bool,rw,,,,,,,,,,,,', '2,two,4" screen,bool,rw,,,,,,,,,,,,'];
   const {datapoints} = importExport(csv(...rows), 'csv');
   assert.deepEqual(datapoints.map((dp) => dp.name), ['3" screen', '4" screen']);
 });
 
 test('reports a quoted cell that is never closed', () => {
-  const rows = ['1,one,,bool,rw,,,,,,,,,,,', '2,two,"Two,bool,rw,,,,,,,,,,,', '3,three,,bool,rw,,,,,,,,,,,'];
+  const rows = ['1,one,,bool,rw,,,,,,,,,,,,', '2,two,"Two,bool,rw,,,,,,,,,,,', '3,three,,bool,rw,,,,,,,,,,,,'];
   assert.match(problemsFrom(csv(...rows), 'csv'), /quoted cell on row 3 of the CSV is never closed/);
 });
 
@@ -348,22 +348,22 @@ test('asks about a DP that looks like an icon, and about several together', () =
 test('says what becomes of every DP it asks nothing about', () => {
   const said = (rows) => importExport(csv(...rows), 'csv').outcomes;
   assert.deepEqual(said([
-    '1,switch_1,,bool,rw,,,,,,,,,,,',
-    '2,child_lock,,bool,rw,,,,,,,,,,,',
-    '3,door,,bool,ro,,,,,,,,,,,',
-    '4,timer,,value,rw,0,10,0,s,,,,,,,',
-    '5,temp_current,,value,ro,-200,600,1,°C,,,,,,,',
-    '6,indicator,,enum,rw,,,,,a|b,,,,,,',
-    '7,phase,,enum,ro,,,,,a|b,,,,,,',
-    '8,find,,enum,wo,,,,,go,,,,,,',
-    '9,note,,string,rw,,,,,,,,,,,',
-    '10,serial,,string,ro,,,,,,,,,,,',
-    '11,fault,,bitmap,ro,,,,,,,,,,,',
-    '12,mode_1,,enum,rw,,,,,a|b,,1,mode,,,',
-    '13,name_1,,string,rw,,,,,,label,1,,utf8,12,bytes',
-    '14,scene_2,,enum,ro,,,,,a,scene,2,,,,',
-    '15,picture,,raw,rw,,,,,,icon,,,,,',
-    '16,go,,enum,rw,,,,,open|stop|close,cover_control,,,,,',
+    '1,switch_1,,bool,rw,,,,,,,,,,,,',
+    '2,child_lock,,bool,rw,,,,,,,,,,,,',
+    '3,door,,bool,ro,,,,,,,,,,,,',
+    '4,timer,,value,rw,0,10,0,,s,,,,,,,',
+    '5,temp_current,,value,ro,-200,600,1,,°C,,,,,,,',
+    '6,indicator,,enum,rw,,,,,,a|b,,,,,,',
+    '7,phase,,enum,ro,,,,,,a|b,,,,,,',
+    '8,find,,enum,wo,,,,,,go,,,,,,',
+    '9,note,,string,rw,,,,,,,,,,,,',
+    '10,serial,,string,ro,,,,,,,,,,,,',
+    '11,fault,,bitmap,ro,,,,,,,,,,,,',
+    '12,mode_1,,enum,rw,,,,,,a|b,,1,mode,,,',
+    '13,name_1,,string,rw,,,,,,,label,1,,utf8,12,bytes',
+    '14,scene_2,,enum,ro,,,,,,a,scene,2,,,,',
+    '15,picture,,raw,rw,,,,,,,icon,,,,,',
+    '16,go,,enum,rw,,,,,,open|stop|close,cover_control,,,,,',
   ]), [
     'DP 2 (child_lock), bool, read and write: no role fits. It will appear as a switch named child_lock. Set "property" to rename it.',
     'DP 3 (door), bool, read-only: no role fits. It will appear as a binary sensor named door. Set "property" to rename it.',
@@ -432,6 +432,49 @@ for (const [order, rows, expected] of [
   });
 }
 
+test('keeps the step of a value DP, and leaves it out where the export has none', () => {
+  const limits = {min: 50, max: 350, scale: 1, unit: '°C'};
+  const fromModel = importExport(model([2, 'temp_set', 'value', {...limits, step: 5}], [3, 'timer', 'value']), 'json');
+  assert.equal(fromModel.datapoints[0].step, 5);
+  assert.equal('step' in fromModel.datapoints[1], false);
+  assert.match(fromModel.outcomes[0], /^DP 2 \(temp_set\)/);
+  const functions = [{dp_id: 2, code: 'temp_set', type: 'Integer', values: JSON.stringify({...limits, step: 5})}];
+  assert.equal(importExport(JSON.stringify({functions}), 'json').datapoints[0].step, 5);
+  const sheet = importExport(csv('2,temp_set,,value,rw,50,350,1,5,°C,,,,,,,', '3,timer,,value,rw,0,9,0,,s,,,,,,,'), 'csv');
+  assert.deepEqual(sheet.datapoints.map(({step}) => step), [5, undefined]);
+  assert.match(problemsFrom(csv('2,temp_set,,value,rw,50,350,1,half,°C,,,,,,,'), 'csv'), /DP 2 has step 'half'/);
+});
+
+test('a CSV separated by semicolons is told so', () => {
+  const problems = problemsFrom(csv('24,switch_1,,bool,rw,,,,,,,,,,,,').replaceAll(',', ';'), 'csv');
+  assert.match(problems, /This file uses semicolons; save it with commas\./);
+});
+
+test('a JSON export with a byte-order mark is read', async () => {
+  const marked = `\uFEFF${await text('things-model.json')}`;
+  assert.deepEqual(importExport(marked, 'json').datapoints, FOUR);
+  const root = await kitRoot();
+  const file = join(root, 'export.json');
+  await writeFile(file, marked);
+  await importFile(file, {model: 'demo', root});
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'datapoints', 'demo.json'), 'utf8')).datapoints, FOUR);
+});
+
+test('a UTF-16 file is refused with what to do, and nothing is written', async () => {
+  for (const [name, kind, mark] of [['things-model.json', 'json', '\uFEFF'], ['template.csv', 'csv', '\uFEFF'], ['things-model.json', 'json', '']]) {
+    const root = await kitRoot();
+    const file = join(root, `export.${kind}`);
+    const little = Buffer.from(mark + (await text(name)), 'utf16le');
+    for (const bytes of [little, Buffer.from(little).swap16()]) {
+      await writeFile(file, bytes);
+      await assert.rejects(importFile(file, {model: 'demo', root}), {
+        problems: [`${file} is not saved as UTF-8; it looks like UTF-16. Save it as UTF-8 and import it again.`],
+      });
+    }
+    assert.deepEqual(await filesIn(root), [`export.${kind}`]);
+  }
+});
+
 test('asks nothing where no role is likely', () => {
   const rows = [[1, 'countdown_1', 'value'], [2, 'child_lock'], [3, 'switch_mode', 'enum', {range: ['a']}],
     [4, 'backlight_mode', 'enum', {range: ['a']}], [5, 'cur_power', 'string'], [6, 'control', 'enum', {range: ['up', 'down']}],
@@ -440,7 +483,7 @@ test('asks nothing where no role is likely', () => {
 });
 
 test('asks nothing about what a CSV already says', () => {
-  const rows = ['24,switch_1,,bool,rw,,,,,,switch,1,,,,', '18,mode_1,,bool,rw,,,,,,,1,mode,,,', '19,mode_2,,bool,rw,,,,,,,2,mode,,,'];
+  const rows = ['24,switch_1,,bool,rw,,,,,,,switch,1,,,,', '18,mode_1,,bool,rw,,,,,,,,1,mode,,,', '19,mode_2,,bool,rw,,,,,,,,2,mode,,,'];
   assert.deepEqual(importExport(csv(...rows), 'csv').questions, []);
 });
 

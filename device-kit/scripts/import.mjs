@@ -1,6 +1,6 @@
 // Turns a raw DP export into datapoints/<model>.json. It never invents a role, a label encoding or a
 // label length: what an export cannot say becomes a question for the developer.
-import {copyFile, mkdir, readFile, stat, writeFile} from 'node:fs/promises';
+import {copyFile, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {dirname, extname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
@@ -18,10 +18,10 @@ const ACCEPTED = [
 ].join(' ');
 
 const CSV_COLUMNS = [
-  'id', 'code', 'name', 'type', 'access', 'min', 'max', 'scale', 'unit', 'values', 'role', 'gang', 'property',
-  'encoding', 'maxLength', 'maxUnit',
+  'id', 'code', 'name', 'type', 'access', 'min', 'max', 'scale', 'step', 'unit', 'values', 'role', 'gang',
+  'property', 'encoding', 'maxLength', 'maxUnit',
 ];
-const CSV_NUMBERS = ['id', 'min', 'max', 'scale', 'gang', 'maxLength'];
+const CSV_NUMBERS = ['id', 'min', 'max', 'scale', 'step', 'gang', 'maxLength'];
 
 const TYPE_NAMES = {
   Boolean: 'bool', bool: 'bool', Integer: 'value', value: 'value', Enum: 'enum', enum: 'enum',
@@ -35,7 +35,7 @@ const mapped = (names, name) => (Object.hasOwn(names, name) ? names[name] : name
 
 /** One datapoint in the spec's key order, without the fields that do not apply to it. */
 function datapoint(source) {
-  const {id, code, name, type, access, min, max, scale, unit, values} = source;
+  const {id, code, name, type, access, min, max, scale, step, unit, values} = source;
   const {role, gang, property, encoding, maxLength, maxUnit} = source;
   const specType = mapped(TYPE_NAMES, type);
   const fields = {
@@ -45,7 +45,7 @@ function datapoint(source) {
     type: specType,
     access: mapped(ACCESS_NAMES, access),
     // A missing scale or unit is filled so the spec holds together, and asked about; limits have no default.
-    ...(specType === 'value' && {min, max, scale: scale ?? 0, unit: unit ?? ''}),
+    ...(specType === 'value' && {min, max, scale: scale ?? 0, step, unit: unit ?? ''}),
     ...(specType === 'enum' && {values}),
     role,
     gang,
@@ -78,10 +78,10 @@ const refuse = (problem) => {
 function fromThingsModel({services}) {
   const all = (kind) => services.flatMap((service) => service?.[kind] ?? []);
   const sources = all('properties').map((property) => {
-    const {type, min, max, scale, unit, range} = property?.typeSpec ?? {};
+    const {type, min, max, scale, step, unit, range} = property?.typeSpec ?? {};
     return {
       id: property?.abilityId, code: property?.code, name: property?.name, access: property?.accessMode,
-      type, min, max, scale, unit, values: range,
+      type, min, max, scale, step, unit, values: range,
     };
   });
   const skipped = [...all('actions'), ...all('events')].map((ability) => `${ability?.code} (${ability?.abilityId})`);
@@ -120,9 +120,9 @@ function fromSpecification({functions = [], status = []}) {
     } catch {
       problems.push(`DP ${entry.id} (${entry.code}) has a "values" field that is not valid JSON. Export it again.`);
     }
-    const {min, max, scale, unit, range, maxlen} = values;
+    const {min, max, scale, step, unit, range, maxlen} = values;
     maxlens.push([entry.id, maxlen]);
-    return {...entry, min, max, scale, unit, values: range};
+    return {...entry, min, max, scale, step, unit, values: range};
   });
   return {rows: sources.map(datapoint), problems, notes: [], gaps: valueGaps(sources), maxlens: maxlensOf(maxlens)};
 }
@@ -152,12 +152,11 @@ function csvRows(text) {
   let row = [];
   let cell = '';
   let quotedFrom = 0;
-  const source = text.replace(/^\uFEFF/, '');
-  for (let i = 0; i < source.length; i += 1) {
-    const char = source[i];
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
     if (quotedFrom) {
       if (char !== '"') cell += char;
-      else if (source[i + 1] === '"') cell += source[(i += 1)];
+      else if (text[i + 1] === '"') cell += text[(i += 1)];
       else quotedFrom = 0;
     } else if (char === '"' && cell === '') quotedFrom = rows.length + 1;
     else if (char === ',') {
@@ -176,6 +175,7 @@ function csvRows(text) {
 function fromCsv(text) {
   const {rows: [header, ...lines], unclosed} = csvRows(text);
   if (header.join(',') !== CSV_COLUMNS.join(',')) {
+    if (header.length === 1 && header[0].includes(';')) refuse('This file uses semicolons; save it with commas.');
     refuse(`The CSV header is not the template's (${CSV_COLUMNS.join(',')}).`);
   }
   const problems = unclosed
@@ -207,9 +207,22 @@ function fromCsv(text) {
   return {rows: sources.map(datapoint), problems, notes: [], gaps, maxlens: new Map()};
 }
 
+/** The text of an export file. Every other encoding would give a puzzling message later. */
+async function readText(file) {
+  const bytes = await readFile(file).catch(() => {
+    throw new SpecError([`Cannot read ${file}. Check the path and try again.`], 'The import');
+  });
+  // Text in UTF-16 has a zero byte in every plain Latin letter; no text in UTF-8 has one.
+  if (bytes.includes(0)) {
+    throw new SpecError([`${file} is not saved as UTF-8; it looks like UTF-16. Save it as UTF-8 and import it again.`], 'The export');
+  }
+  return bytes.toString('utf8');
+}
+
 /** An export as checked datapoints in id order, with what it leaves open. */
 function readExport(text, kind) {
-  const {rows, problems, ...open} = kind === 'csv' ? fromCsv(text) : fromJson(text);
+  const source = text.replace(/^\uFEFF/, '');
+  const {rows, problems, ...open} = kind === 'csv' ? fromCsv(source) : fromJson(source);
   const all = [...problems, ...datapointProblems(rows)];
   if (all.length) throw new SpecError(all, 'The export');
   return {datapoints: rows.toSorted((a, b) => a.id - b.id), ...open};
@@ -260,23 +273,28 @@ async function oldSpec(specFile, force) {
   return spec;
 }
 
-/**
- * The export the spec was last made from: the newest kept raw copy. It is unknown when the newer export
- * was saved over that copy.
- */
-async function earlierExport(root, model, rawFile) {
+/** The kept raw exports of a model, newest first. An import leaves one; an older kit could leave two. */
+async function rawCopies(root, model) {
   const copies = [];
   for (const kind of ['json', 'csv']) {
     const file = join(root, 'datapoints', 'raw', `${model}.${kind}`);
     const found = await stat(file).catch(() => null);
     if (found) copies.push({file, kind, time: found.mtimeMs});
   }
-  const [newest] = copies.sort((a, b) => b.time - a.time);
+  return copies.sort((a, b) => b.time - a.time);
+}
+
+/**
+ * The export the spec was last made from: the newest kept raw copy. It is unknown when the newer export
+ * was saved over that copy.
+ */
+async function earlierExport(root, model, rawFile) {
   const none = {datapoints: [], notes: []};
-  if (!newest || resolve(newest.file) === resolve(rawFile)) return none;
+  const [newest] = (await rawCopies(root, model)).filter(({file}) => resolve(file) !== resolve(rawFile));
+  if (!newest) return none;
   // A copy that no longer reads only means there is nothing to compare with.
   try {
-    return readExport(await readFile(newest.file, 'utf8'), newest.kind);
+    return readExport(await readText(newest.file), newest.kind);
   } catch {
     return none;
   }
@@ -336,10 +354,7 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
 
   const extension = extname(rawFile).toLowerCase();
   if (extension !== '.json' && extension !== '.csv') refuse(`${rawFile} is not a .json or .csv file.`);
-  const text = await readFile(rawFile, 'utf8').catch(() => {
-    throw new SpecError([`Cannot read ${rawFile}. Check the path and try again.`], 'The import');
-  });
-  const {datapoints, notes, gaps, maxlens} = readExport(text, extension.slice(1));
+  const {datapoints, notes, gaps, maxlens} = readExport(await readText(rawFile), extension.slice(1));
 
   const specFile = join(root, 'datapoints', `${model}.json`);
   const old = await oldSpec(specFile, force);
@@ -384,11 +399,15 @@ export async function importFile(rawFile, {model, name, zigbeeModel, manufacture
   await mkdir(join(root, 'datapoints', 'raw'), {recursive: true});
   if (resolve(rawFile) !== resolve(rawCopy)) await copyFile(rawFile, rawCopy);
   await writeFile(specFile, `${JSON.stringify(spec, null, 2)}\n`);
+  // Two copies would leave it open which one the spec was made from.
+  const deleted = (await rawCopies(root, model)).map(({file}) => file).filter((file) => file !== rawCopy);
+  for (const file of deleted) await rm(file);
   const sourceFile = join(root, 'src', 'devices', `${model}.mjs`);
   const sourceWritten = await writeSource(sourceFile, spec);
   // A reused device takes nothing from its datapoints.
   const outcomes = spec.reuse ? [] : outcomesOf(spec.datapoints, openQuestions);
-  return {specFile, rawCopy, sourceFile, sourceWritten, questions, openQuestions, outcomes, changes: old ? merged.changes : []};
+  const changes = old ? merged.changes : [];
+  return {specFile, rawCopy, deleted, sourceFile, sourceWritten, questions, openQuestions, outcomes, changes};
 }
 
 /** Writes the source file that builds the spec, unless there is one. Returns whether it did. */
@@ -436,7 +455,7 @@ async function main(args) {
   // npm runs scripts from the kit's folder; a path the developer typed is relative to where they were.
   const from = process.env.npm_lifecycle_event === 'import' ? process.env.INIT_CWD : undefined;
   const rawFile = resolve(from ?? process.cwd(), positionals[0]);
-  const {specFile, rawCopy, sourceFile, sourceWritten, questions, openQuestions, outcomes, changes} = await importFile(rawFile, {
+  const {specFile, rawCopy, deleted, sourceFile, sourceWritten, questions, openQuestions, outcomes, changes} = await importFile(rawFile, {
     model: values.model,
     name: values.name,
     zigbeeModel: values['zigbee-model'],
@@ -445,6 +464,7 @@ async function main(args) {
     root: values.out ? resolve(values.out) : KIT_ROOT,
   });
   console.log(`Wrote ${specFile}\nKept the raw export as ${rawCopy}`);
+  for (const file of deleted) console.log(`Deleted ${file}, the earlier raw export in the other format.`);
   console.log(sourceWritten ? `Wrote ${sourceFile}, which builds the device from its spec.` : `Kept ${sourceFile} as it is.`);
   for (const change of changes) console.log(change);
   for (const question of questions) console.log(`Ask the developer: ${question}`);

@@ -37,24 +37,32 @@ const plainText = (dp) => ({
   from: (value) => value,
 });
 
-/** ZHC would send whatever arithmetic makes of a value that is no number, and ignores the limits. */
-function assertInRange(dp, value) {
+/** ZHC would send whatever arithmetic makes of a value that is no number, and ignores the limits and the step. */
+function assertAllowed(dp, value) {
   const raw = value * 10 ** dp.scale;
   // Decimal places leave noise such as 0.30000000000000004, far below the DP's own step of 1.
   const noise = 1e-6;
-  if (Number.isFinite(value) && raw >= dp.min - noise && raw <= dp.max + noise) return;
+  const subject = `'${propertyOf(dp)}' (DP ${dp.id})`;
+  if (!(Number.isFinite(value) && raw >= dp.min - noise && raw <= dp.max + noise)) {
+    throw new Error(
+      `${subject} takes a number from ${scaled(dp, dp.min)} to ${scaled(dp, dp.max)}, not ${shown(value)}.`,
+    );
+  }
+  if (dp.step === undefined) return;
+  // Steps count from the minimum, as a number field in a browser counts them.
+  const offset = raw - dp.min;
+  if (Math.abs(offset - Math.round(offset / dp.step) * dp.step) <= noise) return;
   throw new Error(
-    `'${propertyOf(dp)}' (DP ${dp.id}) takes a number from ${scaled(dp, dp.min)} to ${scaled(dp, dp.max)}, ` +
-      `not ${shown(value)}.`,
+    `${subject} goes in steps of ${scaled(dp, dp.step)} from ${scaled(dp, dp.min)}, so it cannot be ${shown(value)}.`,
   );
 }
 
-/** The DP's number with its decimal places, refusing a set outside the spec's limits. */
+/** The DP's number with its decimal places, refusing a set outside the spec's limits or between its steps. */
 function numberConverter(dp) {
   const {to, from} = divideBy(10 ** dp.scale);
   return {
     to: (value) => {
-      assertInRange(dp, value);
+      assertAllowed(dp, value);
       return to(value);
     },
     from,
@@ -72,7 +80,7 @@ function byType(dp, name) {
         .numeric(name, access)
         .withValueMin(scaled(dp, dp.min))
         .withValueMax(scaled(dp, dp.max))
-        .withValueStep(scaled(dp, 1));
+        .withValueStep(scaled(dp, dp.step ?? 1));
       return {expose: withUnit(expose, dp), converter: numberConverter(dp)};
     }
     case 'enum':
@@ -134,7 +142,7 @@ function positionConverter(dp) {
   const divide = divideBy(10 ** dp.scale);
   return {
     to: (value, meta) => {
-      assertInRange(dp, value);
+      assertAllowed(dp, value);
       return divide.to(coverPosition.to(value, meta));
     },
     from: (value, ...context) => coverPosition.from(divide.from(value), ...context),

@@ -1,7 +1,7 @@
 // Importing a newer export into a spec that already holds a developer's work.
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
@@ -260,13 +260,13 @@ test('writes nothing when the kept cover role no longer fits the new values', as
   assert.equal(await readFile(kit.file, 'utf8'), before);
 });
 
-const HEADER = 'id,code,name,type,access,min,max,scale,unit,values,role,gang,property,encoding,maxLength,maxUnit';
+const HEADER = 'id,code,name,type,access,min,max,scale,step,unit,values,role,gang,property,encoding,maxLength,maxUnit';
 
 test('role, gang and property all come from the spec or all from the newer export', async () => {
   const root = (await imported([dp(1, 'a')])).root;
   const file = join(root, 'export.csv');
   const load = async (cells) => {
-    await writeFile(file, `${HEADER}\n5,thing,,bool,rw,,,,,,${cells},,,\n`);
+    await writeFile(file, `${HEADER}\n5,thing,,bool,rw,,,,,,,${cells},,,\n`);
     await importFile(file, {model: 'sheet', root, force: true});
     const [{role, gang, property}] = JSON.parse(await readFile(join(root, 'datapoints', 'sheet.json'), 'utf8')).datapoints;
     return {role, gang, property};
@@ -280,4 +280,38 @@ test('role, gang and property all come from the spec or all from the newer expor
   await writeFile(specFile, JSON.stringify(spec));
   // One of the three was edited by hand, so the spec keeps all three.
   assert.deepEqual(await load(',4,other'), {role: 'switch', gang: 3, property: undefined});
+});
+
+test('only the newest raw export is kept, whatever its format, and the import says what it deleted', async () => {
+  const kit = await imported([dp(1, 'level', value())]);
+  const raw = (kind) => join(kit.root, 'datapoints', 'raw', `demo.${kind}`);
+  const sheet = join(kit.root, 'new.csv');
+  await writeFile(sheet, `${HEADER}\n1,level,,value,rw,0,100,0,,,,,,,,,\n`);
+  const run = (file) =>
+    promisify(execFile)(process.execPath, [CLI, file, '--model', 'demo', '--force', '--out', kit.root]);
+  const {stdout} = await run(sheet);
+  assert.ok(stdout.includes(`Deleted ${raw('json')}, the earlier raw export in the other format.\n`), stdout);
+  assert.deepEqual(await readdir(join(kit.root, 'datapoints', 'raw')), ['demo.csv']);
+
+  // A fresh clone gives every file one time, so a second copy could be taken for the earlier export.
+  const again = await run(await kit.write('newer.json', [dp(1, 'level', value({max: 200}))]));
+  assert.match(again.stdout, /^DP 1 \(level\): max 100 → 200\.$/m);
+  assert.deepEqual(await readdir(join(kit.root, 'datapoints', 'raw')), ['demo.json']);
+  assert.doesNotMatch((await run(await kit.write('same.json', [dp(1, 'level', value())]))).stdout, /Deleted/);
+});
+
+test('an export already in the raw folder is compared with the copy in the other format', async () => {
+  const kit = await imported([dp(1, 'level', value())]);
+  const sheet = join(kit.root, 'datapoints', 'raw', 'demo.csv');
+  await writeFile(sheet, `${HEADER}\n1,level,,value,rw,0,200,0,,,,,,,,,\n`);
+  await kit.edit((spec, byId) => { byId[1].min = 5; });
+  const {changes} = await importFile(sheet, {model: 'demo', root: kit.root, force: true});
+  assert.deepEqual(changes, ['DP 1 (level): max 100 → 200.']);
+  assert.equal((await kit.spec()).datapoints[0].min, 5);
+});
+
+test('a step the export adds or changes is taken and printed', async () => {
+  const kit = await imported([dp(1, 'temp', value())]);
+  assert.deepEqual((await kit.again([dp(1, 'temp', value({step: 5}))])).changes, ['DP 1 (temp): step none → 5.']);
+  assert.equal((await kit.spec()).datapoints[0].step, 5);
 });

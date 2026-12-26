@@ -7,8 +7,8 @@ export const HAND_FIELDS = ['role', 'gang', 'property', 'encoding', 'maxLength',
 // These three say together what a DP is, so they are never taken from two places.
 const PLACE_FIELDS = ['role', 'gang', 'property'];
 // What the export says, and a developer may have answered or corrected.
-const EXPORT_FIELDS = ['min', 'max', 'scale', 'unit', 'values'];
-const RANGE_FIELDS = ['min', 'max', 'scale', 'values'];
+const EXPORT_FIELDS = ['min', 'max', 'scale', 'step', 'unit', 'values'];
+const RANGE_FIELDS = ['min', 'max', 'scale', 'step', 'values'];
 
 /**
  * @param {object} old the DP in the spec
@@ -42,7 +42,7 @@ function carryOver(old, next, prev, left) {
   return dp;
 }
 
-const shown = (value) => (Array.isArray(value) ? `[${value.join(', ')}]` : value);
+const shown = (value) => (Array.isArray(value) ? `[${value.join(', ')}]` : (value ?? 'none'));
 
 /** What the newer export says differently about a DP's range or values, as "max 100 → 200". */
 function rangeChanges(old, next, prev, left) {

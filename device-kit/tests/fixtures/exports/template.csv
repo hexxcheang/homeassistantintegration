@@ -1,0 +1,5 @@
+id,code,name,type,access,min,max,scale,unit,values,role,gang,encoding,maxLength,maxUnit
+24,switch_1,switch_1,Boolean,rw,,,,,,,,,,
+103,name_1,name_1,String,rw,,,,,,,,,,
+19,cur_power,cur_power,value,ro,0,50000,1,W,,,,,,
+37,indicator,indicator,enum,rw,,,,,status|position|off,,,,,

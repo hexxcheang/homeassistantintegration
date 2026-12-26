@@ -1,0 +1,52 @@
+{
+  "result": {
+    "category": "kg",
+    "functions": [
+      {
+        "code": "switch_1",
+        "dp_id": 24,
+        "type": "Boolean",
+        "values": "{}"
+      },
+      {
+        "code": "name_1",
+        "dp_id": 103,
+        "type": "String",
+        "values": "{\"maxlen\":255}"
+      },
+      {
+        "code": "indicator",
+        "dp_id": 37,
+        "type": "Enum",
+        "values": "{\"range\":[\"status\",\"position\",\"off\"]}"
+      }
+    ],
+    "status": [
+      {
+        "code": "switch_1",
+        "dp_id": 24,
+        "type": "Boolean",
+        "values": "{}"
+      },
+      {
+        "code": "name_1",
+        "dp_id": 103,
+        "type": "String",
+        "values": "{\"maxlen\":255}"
+      },
+      {
+        "code": "cur_power",
+        "dp_id": 19,
+        "type": "Integer",
+        "values": "{\"unit\":\"W\",\"min\":0,\"max\":50000,\"scale\":1,\"step\":1}"
+      },
+      {
+        "code": "indicator",
+        "dp_id": 37,
+        "type": "Enum",
+        "values": "{\"range\":[\"status\",\"position\",\"off\"]}"
+      }
+    ]
+  },
+  "success": true
+}

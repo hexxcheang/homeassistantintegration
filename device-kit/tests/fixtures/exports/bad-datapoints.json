@@ -1,0 +1,34 @@
+{
+  "functions": [
+    {
+      "code": "switch_1",
+      "dp_id": 24,
+      "type": "Boolean",
+      "values": "{}"
+    },
+    {
+      "code": "other",
+      "dp_id": 24,
+      "type": "Boolean",
+      "values": "{}"
+    },
+    {
+      "code": "scene",
+      "dp_id": 25,
+      "type": "Json",
+      "values": "{}"
+    },
+    {
+      "code": "switch_1",
+      "dp_id": 26,
+      "type": "Boolean",
+      "values": "{}"
+    },
+    {
+      "code": "no_id",
+      "type": "Boolean",
+      "values": "{}"
+    }
+  ],
+  "status": []
+}

@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "model": "example-curtain",
+  "name": "Example curtain motor",
+  "fictional": true,
+  "tuyaProductId": null,
+  "zigbeeModel": "TS0601",
+  "manufacturerNames": [
+    "_TZE200_maxsenex3"
+  ],
+  "fingerprintPlaceholder": false,
+  "datapoints": [
+    {
+      "id": 1,
+      "code": "control",
+      "name": "Control",
+      "type": "enum",
+      "access": "rw",
+      "values": [
+        "open",
+        "stop",
+        "close"
+      ],
+      "role": "cover_control"
+    },
+    {
+      "id": 2,
+      "code": "percent_control",
+      "name": "Target position",
+      "type": "value",
+      "access": "rw",
+      "min": 0,
+      "max": 100,
+      "scale": 0,
+      "unit": "%",
+      "role": "cover_position"
+    },
+    {
+      "id": 3,
+      "code": "percent_state",
+      "name": "Current position",
+      "type": "value",
+      "access": "ro",
+      "min": 0,
+      "max": 100,
+      "scale": 0,
+      "unit": "%",
+      "role": "cover_position"
+    },
+    {
+      "id": 5,
+      "code": "control_back_mode",
+      "name": "Motor direction",
+      "type": "enum",
+      "access": "rw",
+      "values": [
+        "forward",
+        "back"
+      ],
+      "property": "direction"
+    },
+    {
+      "id": 7,
+      "code": "work_state",
+      "name": "Work state",
+      "type": "enum",
+      "access": "ro",
+      "values": [
+        "opening",
+        "closing"
+      ]
+    }
+  ]
+}

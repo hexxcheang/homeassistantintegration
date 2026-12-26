@@ -1,0 +1,114 @@
+// The checks every device gets, run against the converter file that ships: `deviceSuite('<model>')`.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
+import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {propertyOf} from '../src/lib/spec.mjs';
+import {frame, loadConverter, mockDevice, report, resolve, set, withDefinitions} from './harness.mjs';
+
+const kitFile = (path) => new URL(`../${path}`, import.meta.url);
+
+/** A value the DP accepts: what Home Assistant would send. */
+function sampleValue(dp) {
+  if (dp.role === 'label' || dp.role === 'scene_label') return 'A';
+  switch (dp.type) {
+    case 'bool':
+      return 'ON';
+    case 'value':
+      return Math.round((dp.min + dp.max) / 2) / 10 ** dp.scale;
+    case 'enum':
+      return dp.role === 'cover_control' ? dp.values[0].toUpperCase() : dp.values[0];
+    default:
+      return 'A';
+  }
+}
+
+/** A frame the device could send for the DP. */
+function sampleReport(dp) {
+  switch (dp.type) {
+    case 'bool':
+      return frame.bool(dp.id, true);
+    case 'value':
+      return frame.value(dp.id, Math.round((dp.min + dp.max) / 2));
+    case 'enum':
+      return frame.enum(dp.id, 0);
+    case 'raw':
+      return frame.raw(dp.id, [0x41]);
+    default:
+      return frame.string(dp.id, dp.encoding === 'utf8-hex4' ? '0041' : 'A');
+  }
+}
+
+/**
+ * @param {string} model names converters/<model>.mjs, datapoints/<model>.json and docs/devices/<model>.md
+ * @param {(ctx: {spec: object, open: () => Promise<{definition: object, device: object,
+ *   set: (values: object) => Promise<object[]>, report: (...dps: object[]) => Promise<object>}>}) => void} [extra]
+ *   registers the device's own cases. Each `open()` gives a new mock device with nothing sent to it yet.
+ */
+export function deviceSuite(model, extra) {
+  const spec = JSON.parse(readFileSync(kitFile(`datapoints/${model}.json`), 'utf8'));
+  let loaded;
+  const load = () => (loaded ??= loadConverter(fileURLToPath(kitFile(`converters/${model}.mjs`))));
+
+  async function open(manufacturerName = spec.manufacturerNames[0]) {
+    const definitions = await load();
+    const device = mockDevice({modelID: spec.zigbeeModel, manufacturerName});
+    const definition = await withDefinitions(definitions, () => resolve(device));
+    return {
+      definition,
+      device,
+      set: (values) => set(definition, device, values),
+      report: (...dps) => report(definition, device, dps),
+    };
+  }
+
+  // A DP without a property (an icon, or raw or bitmap without a role) is not supported yet.
+  const supported = spec.datapoints.filter((dp) => propertyOf(dp) !== null);
+
+  test(`${model}: the shipped converter loads`, async () => {
+    assert.equal((await load()).length, 1);
+  });
+
+  for (const manufacturerName of spec.manufacturerNames) {
+    test(`${model}: a ${spec.zigbeeModel} from ${manufacturerName} is a Maxsen ${model}`, async () => {
+      const {definition} = await open(manufacturerName);
+      assert.equal(definition.model, model);
+      assert.equal(definition.vendor, 'Maxsen');
+    });
+  }
+
+  // A scene button only reports, whatever access the export gave it.
+  for (const dp of supported.filter(({access, role}) => access !== 'ro' && role !== 'scene')) {
+    test(`${model}: DP ${dp.id} (${dp.code}) can be set as ${propertyOf(dp)}`, async () => {
+      const sent = await (await open()).set({[propertyOf(dp)]: sampleValue(dp)});
+      assert.deepEqual(sent.map(({dp: id, datatype}) => ({id, datatype})), [{id: dp.id, datatype: dp.type}]);
+    });
+  }
+
+  // A cover position and a scene are read even where the export says write-only.
+  const reports = ({access, role}) => access !== 'wo' || role === 'scene' || role === 'cover_position';
+  for (const dp of supported.filter(reports)) {
+    test(`${model}: a report of DP ${dp.id} (${dp.code}) gives ${propertyOf(dp)}`, async () => {
+      const state = await (await open()).report(sampleReport(dp));
+      assert.notEqual(state[propertyOf(dp)], undefined, `the state was ${JSON.stringify(state)}`);
+    });
+  }
+
+  test(`${model}: the docs page is unverified and lists every DP`, async () => {
+    const page = await readFile(kitFile(`docs/devices/${model}.md`), 'utf8');
+    assert.match(page, /^Status: unverified$/m);
+    if (spec.fictional) assert.equal(page.split('\n')[0], '**Fictional example: not a real Maxsen product.**');
+    if (spec.fingerprintPlaceholder) assert.match(page, /placeholder/);
+    const notSupported = page.match(/^## Not yet supported$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1];
+    assert.ok(notSupported, 'the page needs a "## Not yet supported" section');
+    for (const dp of spec.datapoints) {
+      assert.match(page, new RegExp(`^\\| ${dp.id} \\|`, 'm'), `the DP table has no row for DP ${dp.id}`);
+      if (propertyOf(dp) === null) {
+        assert.match(notSupported, new RegExp(`\\bDP ${dp.id}\\b`), `DP ${dp.id} is not listed as not yet supported`);
+      }
+    }
+  });
+
+  extra?.({spec, open});
+}

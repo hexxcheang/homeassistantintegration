@@ -52,6 +52,8 @@ jobs:
           cache-dependency-path: device-kit/package-lock.json
       - run: npm ci
       - run: npm test
+      # The committed converters must be what the sources build to.
+      - run: npm run build -- --check
 
   hassfest:
     runs-on: ubuntu-latest

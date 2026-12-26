@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "model": "example-plug-meter",
+  "name": "Example metering plug",
+  "fictional": true,
+  "tuyaProductId": null,
+  "zigbeeModel": "TS0601",
+  "manufacturerNames": [
+    "_TZE200_maxsenex2"
+  ],
+  "fingerprintPlaceholder": false,
+  "datapoints": [
+    {
+      "id": 1,
+      "code": "switch_1",
+      "name": "switch_1",
+      "type": "bool",
+      "access": "rw",
+      "role": "switch"
+    },
+    {
+      "id": 9,
+      "code": "countdown_1",
+      "name": "countdown_1",
+      "type": "value",
+      "access": "rw",
+      "min": 0,
+      "max": 86400,
+      "scale": 0,
+      "unit": "s",
+      "property": "countdown"
+    },
+    {
+      "id": 17,
+      "code": "add_ele",
+      "name": "add_ele",
+      "type": "value",
+      "access": "ro",
+      "min": 0,
+      "max": 5000000,
+      "scale": 2,
+      "unit": "kW·h",
+      "role": "energy"
+    },
+    {
+      "id": 18,
+      "code": "cur_current",
+      "name": "cur_current",
+      "type": "value",
+      "access": "ro",
+      "min": 0,
+      "max": 16000,
+      "scale": 3,
+      "unit": "A",
+      "role": "current"
+    },
+    {
+      "id": 19,
+      "code": "cur_power",
+      "name": "cur_power",
+      "type": "value",
+      "access": "ro",
+      "min": 0,
+      "max": 40000,
+      "scale": 1,
+      "unit": "W",
+      "role": "power"
+    },
+    {
+      "id": 20,
+      "code": "cur_voltage",
+      "name": "cur_voltage",
+      "type": "value",
+      "access": "ro",
+      "min": 0,
+      "max": 3000,
+      "scale": 1,
+      "unit": "V",
+      "role": "voltage"
+    },
+    {
+      "id": 41,
+      "code": "child_lock",
+      "name": "child_lock",
+      "type": "bool",
+      "access": "rw"
+    }
+  ]
+}

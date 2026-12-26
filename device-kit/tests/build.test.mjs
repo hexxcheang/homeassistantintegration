@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {after, test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {frame, loadConverter, mockDevice, resolve, set, withDefinitions} from './harness.mjs';
+import {UNUSABLE} from './fixtures/unusable-datapoints.mjs';
 
 const KIT = fileURLToPath(new URL('..', import.meta.url));
 const CLI = join(KIT, 'scripts/build.mjs');
@@ -155,3 +156,16 @@ test('a kit without devices has nothing to build', async () => {
   assert.deepEqual(await build(root), {code: 0, stdout: 'There are no devices in src/devices to build.\n', stderr: ''});
   assert.equal((await build(root, '--check')).code, 0);
 });
+
+for (const {what, datapoints, problem} of UNUSABLE) {
+  test(`${what} fails the build and writes nothing`, async () => {
+    const root = await kit('example-meter', 'example-screen');
+    await editSpec(root, 'example-screen', (spec) => { spec.datapoints = datapoints; });
+    assert.deepEqual(await build(root), {
+      code: 1,
+      stdout: '',
+      stderr: `The spec for example-screen has 1 problem:\n- ${problem}\n`,
+    });
+    assert.deepEqual(await converters(root), []);
+  });
+}

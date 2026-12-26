@@ -212,30 +212,6 @@ test('a spec with a problem is refused', async () => {
   assert.throws(() => defineTuyaDevice(spec), SpecError);
 });
 
-test('a role on a DP it does not fit is refused, every problem at once', () => {
-  const spec = structuredClone(coverSpec);
-  spec.datapoints[0].values = ['up', 'stop', 'down'];
-  Object.assign(spec.datapoints[1], {type: 'bool'});
-  spec.datapoints.push({id: 4, code: 'power', name: 'Power', type: 'string', access: 'ro', role: 'power'});
-  assert.throws(() => defineTuyaDevice(spec), (error) => {
-    assert.ok(error instanceof SpecError, error.stack);
-    assert.deepEqual(error.problems, [
-      "DP 1 (control) has role cover_control and needs the values open, stop and close. Name them so, in the DP's own order.",
-      'DP 2 (percent_state) has role cover_position, which needs a DP of type value, not bool.',
-      'DP 4 (power) has role power, which needs a DP of type value, not string.',
-    ]);
-    return true;
-  });
-});
-
-test('two DPs that would share a property are refused', () => {
-  const spec = structuredClone(coverSpec);
-  spec.datapoints.push({id: 4, code: 'state', name: 'State', type: 'bool', access: 'ro'});
-  assert.throws(() => defineTuyaDevice(spec), {
-    problems: ["DP 1 (control) and DP 4 (state) would both be the property 'state'. Give one another role or property."],
-  });
-});
-
 test('a property that ZHC handles itself is refused, since a set would never reach the DP', () => {
   // ZHC puts its own converters first: a plain 'reset' would send the Zigbee factory reset command.
   const ownKeys = meter.definition.toZigbee.flatMap(({key}) => key ?? []);
@@ -245,10 +221,51 @@ test('a property that ZHC handles itself is refused, since a set would never rea
   assert.throws(() => defineTuyaDevice(spec), {
     problems: ownKeys.map(
       (key, index) =>
-        `DP ${index + 1} (${key}) would be the property '${key}', which Zigbee2MQTT keeps for itself. ` +
-        'Give the DP another property.',
+        `DP ${index + 1} would be the property '${key}', which Zigbee2MQTT keeps for itself. ` +
+        'Give it another "property", or another code where the export has no property.',
     ),
   });
   spec.datapoints = [{...spec.datapoints[0], property: 'renamed'}];
   assert.doesNotThrow(() => defineTuyaDevice(spec));
+});
+
+// [device, what, property, value, message]
+const REFUSED = [
+  [meter, 'a word', 'offset', 'abc', `'offset' (DP 9) takes a number from -5 to 50, not "abc".`],
+  [meter, 'a number in quotes', 'offset', '7', `'offset' (DP 9) takes a number from -5 to 50, not "7".`],
+  [meter, 'null', 'offset', null, "'offset' (DP 9) takes a number from -5 to 50, not null."],
+  [meter, 'NaN', 'offset', Number.NaN, "'offset' (DP 9) takes a number from -5 to 50, not NaN."],
+  [meter, 'infinity', 'offset', Infinity, "'offset' (DP 9) takes a number from -5 to 50, not Infinity."],
+  [meter, 'an object', 'offset', {a: 1}, `'offset' (DP 9) takes a number from -5 to 50, not {"a":1}.`],
+  [meter, 'above the maximum', 'offset', 50.1, "'offset' (DP 9) takes a number from -5 to 50, not 50.1."],
+  [meter, 'just above the maximum', 'offset', 50.04, "'offset' (DP 9) takes a number from -5 to 50, not 50.04."],
+  [meter, 'below the minimum', 'offset', -5.1, "'offset' (DP 9) takes a number from -5 to 50, not -5.1."],
+  [meter, 'a backlight above its maximum', 'backlight', 101, "'backlight' (DP 14) takes a number from 0 to 100, not 101."],
+  [cover, 'a cover position above its maximum', 'position', 101, "'position' (DP 3) takes a number from 0 to 100, not 101."],
+  [cover, 'a cover position of null', 'position', null, "'position' (DP 3) takes a number from 0 to 100, not null."],
+  [meter, 'null as text', 'note', null, "'note' (DP 12) must be text, not null."],
+  [screen, 'null as a label', 'name_l1', null, 'The label must be text, not null.'],
+];
+
+for (const [{definition}, what, property, value, message] of REFUSED) {
+  test(`${what} is refused for ${property}, and nothing is sent`, async () => {
+    const device = mockDevice(definition.fingerprint[0]);
+    await assert.rejects(set(definition, device, {[property]: value}), {message});
+    assert.deepEqual(device.endpoints[0].calls, []);
+  });
+}
+
+test('the limits themselves are allowed, whatever the arithmetic noise', async () => {
+  assert.deepEqual(await meter.set({offset: 50}), [frame.value(9, 500)]);
+  assert.deepEqual(await meter.set({offset: -5}), [frame.value(9, -50)]);
+  const spec = await readSpec('example-meter');
+  spec.datapoints.find(({id}) => id === 9).max = 3;
+  assert.deepEqual(await (await open(spec)).set({offset: 0.1 + 0.2}), [frame.value(9, 3)]);
+});
+
+test('an enum index the spec does not list costs no other state', async () => {
+  // Not even as an undefined value: Zigbee2MQTT would let that wipe the state it has.
+  assert.deepEqual(await screen.report(frame.enum(18, 9), frame.bool(24, true)), {state_l1: 'ON'});
+  assert.deepEqual(await screen.report(frame.bool(24, true), frame.enum(18, 9)), {state_l1: 'ON'});
+  assert.deepEqual(await cover.report(frame.enum(1, 9), frame.value(2, 75)), {position: 75, state: 'OPEN'});
 });

@@ -2,7 +2,7 @@
 import * as m from 'zigbee-herdsman-converters/lib/modernExtend';
 import * as tuya from 'zigbee-herdsman-converters/lib/tuya';
 import {describeDatapoints} from './roles.mjs';
-import {SpecError, validateSpec} from './spec.mjs';
+import {validateSpec} from './spec.mjs';
 
 /** The endpoint names for the gangs in use. Every gang of an all-DP device lives on endpoint 1. */
 function gangEndpoints(datapoints) {
@@ -15,12 +15,11 @@ function gangEndpoints(datapoints) {
  * @param {{description?: string, extend?: object[], exposes?: object[], datapoints?: Array[]}} [options]
  *   what the spec cannot say. Exposes, extends and datapoints are added to the spec's own; where both
  *   describe one DP, the spec's row wins. The description is the spec's name unless given here.
- * @throws {SpecError} listing every problem found
+ * @throws {import('./spec.mjs').SpecError} listing every problem found
  */
 export function defineTuyaDevice(spec, options = {}) {
   validateSpec(spec);
-  const {exposes, rows, problems} = describeDatapoints(spec.datapoints);
-  if (problems.length) throw new SpecError(problems, `The spec for ${spec.model}`);
+  const {exposes, rows} = describeDatapoints(spec.datapoints);
 
   const endpoints = gangEndpoints(spec.datapoints);
   return {

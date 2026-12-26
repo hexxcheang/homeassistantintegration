@@ -1,5 +1,14 @@
 // Turns a screen label's text into what ZHC sends for its DP, and back.
 
+/** A refused value as a person would write it. */
+export const shown = (value) => (typeof value === 'number' ? String(value) : (JSON.stringify(value) ?? String(value)));
+
+/** The text to send. Zigbee2MQTT parses a payload as JSON, so a text of digits arrives as a number. */
+export function asText(value, subject) {
+  if (typeof value === 'string' || Number.isFinite(value)) return String(value);
+  throw new Error(`${subject} must be text, not ${shown(value)}.`);
+}
+
 // ZHC sends a string DP as one byte per character, so UTF-8 bytes go to it as such a string.
 const toByteString = (bytes) => bytes.toString('latin1');
 
@@ -33,8 +42,7 @@ export function labelConverter({encoding, maxLength, maxUnit}) {
   const {pack, unpack} = ENCODINGS[encoding];
   return {
     to: (value) => {
-      // Zigbee2MQTT parses a payload as JSON, so a label of digits arrives as a number.
-      const text = String(value);
+      const text = asText(value, 'The label');
       const bytes = Buffer.from(text, 'utf8');
       const length = maxUnit === 'bytes' ? bytes.length : [...text].length;
       if (length > maxLength) {

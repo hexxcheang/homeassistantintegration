@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdtemp, readdir, readFile, rm} from 'node:fs/promises';
+import {mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {importExport, importFile} from '../scripts/import.mjs';
 import {SpecError, validateSpec} from '../src/lib/spec.mjs';
+import {UNUSABLE} from './fixtures/unusable-datapoints.mjs';
 
 const fixture = (name) => fileURLToPath(new URL(`fixtures/exports/${name}`, import.meta.url));
 const text = (name) => readFile(fixture(name), 'utf8');
@@ -260,3 +261,18 @@ test('the command line fails with plain sentences and no stack trace', async () 
   }
   assert.deepEqual(await filesIn(root), []);
 });
+
+for (const {what, datapoints, problem} of UNUSABLE) {
+  test(`the command line refuses ${what} and writes nothing`, async () => {
+    const root = await kitRoot();
+    const file = join(root, 'export.csv');
+    const cell = (dp, column) => (column === 'values' ? dp.values?.join('|') : dp[column]) ?? '';
+    const rows = datapoints.map((dp) => HEADER.split(',').map((column) => cell(dp, column)).join(','));
+    await writeFile(file, csv(...rows));
+    await assert.rejects(run(file, '--model', 'demo', '--out', root), {
+      code: 1,
+      stderr: `The export has 1 problem:\n- ${problem}\n`,
+    });
+    assert.deepEqual(await filesIn(root), ['export.csv']);
+  });
+}

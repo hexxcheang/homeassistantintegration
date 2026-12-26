@@ -51,6 +51,13 @@ for (const encoding of LABEL_ENCODINGS) {
     assert.equal(roomy(encoding).from(roomy(encoding).to(12)), '12');
   });
 
+  test(`${encoding}: a value that is not text is refused`, () => {
+    const cases = [[null, 'null'], [undefined, 'undefined'], [true, 'true'], [Number.NaN, 'NaN'], [['a'], '["a"]']];
+    for (const [value, shown] of cases) {
+      assert.throws(() => roomy(encoding).to(value), {message: `The label must be text, not ${shown}.`});
+    }
+  });
+
   test(`${encoding}: odd input never throws`, () => {
     for (const wire of ['', '0', '004', '0048zz', '12345', 'ÿþ', Buffer.from([0xe7, 0x81]), Buffer.alloc(0), 7, true, null, undefined]) {
       assert.equal(typeof roomy(encoding).from(wire), 'string');

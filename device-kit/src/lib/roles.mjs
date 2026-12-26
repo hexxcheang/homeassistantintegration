@@ -1,7 +1,8 @@
 // What each datapoint of a spec becomes: its expose, its property and its ZHC value converter.
 import * as exposes from 'zigbee-herdsman-converters/lib/exposes';
 import * as tuya from 'zigbee-herdsman-converters/lib/tuya';
-import {labelConverter} from './labels.mjs';
+import {asText, labelConverter, shown} from './labels.mjs';
+import {propertyName, propertyOf} from './spec.mjs';
 
 const {access: ea, presets: e} = exposes;
 const {onOff, coverPosition, static: always} = tuya.valueConverter;
@@ -11,44 +12,54 @@ const ACCESS = {ro: ea.STATE, rw: ea.STATE_SET, wo: ea.SET};
 const canSet = ({access}) => access !== 'ro';
 const canReport = ({access}) => access !== 'wo';
 
-const ROLE_TYPES = {
-  switch: ['bool'],
-  backlight: ['bool', 'value'],
-  power: ['value'],
-  current: ['value'],
-  voltage: ['value'],
-  energy: ['value'],
-  cover_control: ['enum'],
-  cover_position: ['value'],
-};
-const COVER_COMMANDS = ['open', 'stop', 'close'];
-
-// Keys that ZHC's own converters take before the datapoints one: a DP named 'reset' would send a factory reset.
-const RESERVED_PROPERTIES = [
-  'scene_store', 'scene_recall', 'scene_add', 'scene_remove', 'scene_remove_all', 'scene_rename',
-  'read', 'write', 'command', 'reset', 'zclcommand',
-];
-
 // Tuya's spelling of a unit, where Home Assistant only knows another.
 const UNITS = {'kW·h': 'kWh', '℃': '°C'};
 
 const scaled = ({scale}, number) => number / 10 ** scale;
 const withUnit = (expose, {unit}) => (unit ? expose.withUnit(UNITS[unit] ?? unit) : expose);
 
+/** What an enum gives for an index the spec does not list. */
+const UNLISTED = Symbol('unlisted');
+
 /** The names in Tuya's number order, as ZHC's lookup wants them. */
-const enumLookup = (names) => lookup(Object.fromEntries(names.map((name, index) => [name, tuya.enum(index)])));
+const enumLookup = (names) =>
+  lookup(Object.fromEntries(names.map((name, index) => [name, tuya.enum(index)])), UNLISTED);
 
 /** ZHC would cut a character above 0xFF down to one byte without a word. */
-const plainText = ({id, code}) => ({
+const plainText = (dp) => ({
   to: (value) => {
-    const text = String(value);
+    const text = asText(value, `'${propertyOf(dp)}' (DP ${dp.id})`);
     if (/[^\0-\xff]/.test(text)) {
-      throw new Error(`"${text}" has a character DP ${id} (${code}) cannot carry. Use plain Latin letters.`);
+      throw new Error(`"${text}" has a character DP ${dp.id} (${dp.code}) cannot carry. Use plain Latin letters.`);
     }
     return text;
   },
   from: (value) => value,
 });
+
+/** ZHC would send whatever arithmetic makes of a value that is no number, and ignores the limits. */
+function assertInRange(dp, value) {
+  const raw = value * 10 ** dp.scale;
+  // Decimal places leave noise such as 0.30000000000000004, far below the DP's own step of 1.
+  const noise = 1e-6;
+  if (Number.isFinite(value) && raw >= dp.min - noise && raw <= dp.max + noise) return;
+  throw new Error(
+    `'${propertyOf(dp)}' (DP ${dp.id}) takes a number from ${scaled(dp, dp.min)} to ${scaled(dp, dp.max)}, ` +
+      `not ${shown(value)}.`,
+  );
+}
+
+/** The DP's number with its decimal places, refusing a set outside the spec's limits. */
+function numberConverter(dp) {
+  const {to, from} = divideBy(10 ** dp.scale);
+  return {
+    to: (value) => {
+      assertInRange(dp, value);
+      return to(value);
+    },
+    from,
+  };
+}
 
 /** The expose and converter that a DP's type alone calls for, or null when the kit cannot support it yet. */
 function byType(dp, name) {
@@ -62,7 +73,7 @@ function byType(dp, name) {
         .withValueMin(scaled(dp, dp.min))
         .withValueMax(scaled(dp, dp.max))
         .withValueStep(scaled(dp, 1));
-      return {expose: withUnit(expose, dp), converter: divideBy(10 ** dp.scale)};
+      return {expose: withUnit(expose, dp), converter: numberConverter(dp)};
     }
     case 'enum':
       return {expose: e.enum(name, access, dp.values), converter: enumLookup(dp.values)};
@@ -85,7 +96,7 @@ function switchExpose({access}) {
 
 const measurement = (dp) => ({
   expose: withUnit(e[dp.role]().withAccess(ACCESS[dp.access]), dp),
-  converter: divideBy(10 ** dp.scale),
+  converter: numberConverter(dp),
 });
 
 const label = (name) => (dp) => ({
@@ -104,29 +115,6 @@ const ROLE_PARTS = {
   energy: measurement,
 };
 
-/** The property of a DP without a role, before any gang is added. */
-const plainName = ({property, code}) => property ?? code;
-
-function problemOf(dp) {
-  if (!dp.role) {
-    const name = plainName(dp);
-    if (!RESERVED_PROPERTIES.includes(name)) return null;
-    return (
-      `DP ${dp.id} (${dp.code}) would be the property '${name}', which Zigbee2MQTT keeps for itself. ` +
-      'Give the DP another property.'
-    );
-  }
-  const types = ROLE_TYPES[dp.role];
-  const subject = `DP ${dp.id} (${dp.code}) has role ${dp.role}`;
-  if (types && !types.includes(dp.type)) {
-    return `${subject}, which needs a DP of type ${types.join(' or ')}, not ${dp.type}.`;
-  }
-  if (dp.role === 'cover_control' && !COVER_COMMANDS.every((command) => dp.values.includes(command))) {
-    return `${subject} and needs the values open, stop and close. Name them so, in the DP's own order.`;
-  }
-  return null;
-}
-
 /** One expose for all cover DPs, limited to what they can do. */
 function coverExposes(datapoints) {
   const control = datapoints.find(({role}) => role === 'cover_control');
@@ -142,46 +130,40 @@ function coverExposes(datapoints) {
 }
 
 /** ZHC's cover position converter, which also keeps state in step, on a DP with decimal places. */
-function positionConverter({scale}) {
-  const divide = divideBy(10 ** scale);
+function positionConverter(dp) {
+  const divide = divideBy(10 ** dp.scale);
   return {
-    to: (value, meta) => divide.to(coverPosition.to(value, meta)),
+    to: (value, meta) => {
+      assertInRange(dp, value);
+      return divide.to(coverPosition.to(value, meta));
+    },
     from: (value, ...context) => coverPosition.from(divide.from(value), ...context),
   };
 }
 
-function row(dp, property, {to, from}, {reports = canReport(dp)} = {}) {
-  return [dp.id, property, {...(to && canSet(dp) && {to}), ...(from && reports && {from})}];
+function row(dp, {to, from}, {reports = canReport(dp)} = {}) {
+  return [dp.id, propertyOf(dp), {...(to && canSet(dp) && {to}), ...(from && reports && {from})}];
 }
 
-/** A property may come from several DPs only when they are scenes, or the two sides of a cover position. */
-const SHARED_ROLES = ['scene', 'cover_position'];
-
-function propertyProblems(datapoints, rows) {
-  const owners = new Map();
-  const problems = [];
-  for (const [id, property] of rows) {
-    const dp = datapoints.find((candidate) => candidate.id === id);
-    const owner = owners.get(property);
-    if (!owner) owners.set(property, dp);
-    else if (owner.role !== dp.role || !SHARED_ROLES.includes(dp.role)) {
-      problems.push(
-        `DP ${owner.id} (${owner.code}) and DP ${dp.id} (${dp.code}) would both be the property '${property}'. ` +
-          'Give one another role or property.',
-      );
-    }
-  }
-  return problems;
+/**
+ * An enum's rows. ZHC reads a DP through its first row; one without a property may give no state at all,
+ * so an index the spec does not list is ignored instead of failing the whole report.
+ */
+function enumRows(dp, {to, from}) {
+  const property = propertyOf(dp);
+  const read = (...args) => {
+    const value = from(...args);
+    return value === UNLISTED ? {} : {[property]: value};
+  };
+  return [...(canReport(dp) ? [[dp.id, null, {from: read}]] : []), ...(canSet(dp) ? [[dp.id, property, {to}]] : [])];
 }
+
 
 /**
  * The exposes and `tuyaDatapoints` rows for a checked spec's datapoints. A DP the kit cannot support yet
  * (an icon, or a raw or bitmap DP without a role) gives neither.
  */
 export function describeDatapoints(datapoints) {
-  const unfit = datapoints.map(problemOf).filter(Boolean);
-  if (unfit.length) return {exposes: [], rows: [], problems: unfit};
-
   const found = coverExposes(datapoints);
   const rows = [];
   const scenes = [];
@@ -192,26 +174,24 @@ export function describeDatapoints(datapoints) {
       const action = `scene_${dp.gang}`;
       scenes.push(action);
       // A scene button exists only to report, whatever access the export gave it.
-      rows.push(row(dp, 'action', always(action), {reports: true}));
+      rows.push(row(dp, always(action), {reports: true}));
     } else if (dp.role === 'cover_control') {
-      rows.push(row(dp, 'state', enumLookup(dp.values.map((value) => value.toUpperCase()))));
+      rows.push(...enumRows(dp, enumLookup(dp.values.map((value) => value.toUpperCase()))));
     } else if (dp.role === 'cover_position') {
-      const position = row(dp, 'position', positionConverter(dp), {reports: true});
+      const position = row(dp, positionConverter(dp), {reports: true});
       // ZHC sends a set to the first row with the property, so the writable DP comes first.
       if (canSet(dp)) rows.unshift(position);
       else rows.push(position);
     } else {
-      const part = dp.role ? ROLE_PARTS[dp.role](dp) : byType(dp, plainName(dp));
+      const part = dp.role ? ROLE_PARTS[dp.role](dp) : byType(dp, propertyName(dp));
       if (!part) continue;
       const {expose, converter} = part;
       if (!dp.role) expose.withDescription(dp.name);
-      const name = expose.type === 'switch' ? 'state' : expose.name;
-      const endpoint = dp.gang && `l${dp.gang}`;
-      found.push(endpoint ? expose.withEndpoint(endpoint) : expose);
-      rows.push(row(dp, [name, endpoint].filter(Boolean).join('_'), converter));
+      found.push(dp.gang ? expose.withEndpoint(`l${dp.gang}`) : expose);
+      rows.push(...(dp.type === 'enum' ? enumRows(dp, converter) : [row(dp, converter)]));
     }
   }
   if (scenes.length) found.push(e.action(scenes));
 
-  return {exposes: found, rows, problems: propertyProblems(datapoints, rows)};
+  return {exposes: found, rows};
 }

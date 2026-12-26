@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {ACCESS, LABEL_ENCODINGS, ROLES, SpecError, TYPES, validateSpec} from '../src/lib/spec.mjs';
+import {UNUSABLE} from './fixtures/unusable-datapoints.mjs';
 
 const example = () => ({
   schema: 1,
@@ -68,6 +69,7 @@ const faults = [
   ['an id out of range', (s, d) => (d[0].id = 256), 'from 1 to 255'],
   ['an unknown access', (s, d) => (d[0].access = 'wr'), "DP 24 has access 'wr'"],
   ['an unknown role', (s, d) => (d[0].role = 'fan'), "DP 24 has role 'fan'"],
+  ['a role named like an object method', (s, d) => (d[0].role = 'toString'), "DP 24 has role 'toString'"],
   ['a label without an encoding', (s, d) => delete d[1].encoding, 'DP 103 is a label and needs encoding'],
   ['a label without a gang', (s, d) => delete d[1].gang, 'DP 103 has role label and needs a gang'],
   ['a scene without a gang', extra({role: 'scene'}), 'DP 101 has role scene and needs a gang'],
@@ -79,8 +81,8 @@ const faults = [
     {id: 102, code: 'b', name: 'B', type: 'bool', access: 'rw', role: 'backlight'},
   ), 'role backlight is used by DP 101 and DP 102'],
   ['two writable cover positions', (s, d) => d.push(
-    {id: 101, code: 'a', name: 'A', type: 'bool', access: 'rw', role: 'cover_position'},
-    {id: 102, code: 'b', name: 'B', type: 'bool', access: 'wo', role: 'cover_position'},
+    {id: 101, code: 'a', name: 'A', type: 'value', min: 0, max: 100, scale: 0, unit: '%', access: 'rw', role: 'cover_position'},
+    {id: 102, code: 'b', name: 'B', type: 'value', min: 0, max: 100, scale: 0, unit: '%', access: 'wo', role: 'cover_position'},
   ), 'role cover_position is used by DP 101 and DP 102'],
   ['the same property twice', (s, d) => d.push(
     {id: 101, code: 'a', name: 'A', type: 'bool', access: 'rw', property: 'mode'},
@@ -119,8 +121,8 @@ test('reports every fault at once', () => {
 test('a cover may take its target on one DP and report on another', () => {
   const spec = example();
   spec.datapoints.push(
-    {id: 101, code: 'percent_control', name: 'Target', type: 'bool', access: 'rw', role: 'cover_position'},
-    {id: 102, code: 'percent_state', name: 'Position', type: 'bool', access: 'ro', role: 'cover_position'},
+    {id: 101, code: 'percent_control', name: 'Target', type: 'value', min: 0, max: 100, scale: 0, unit: '%', access: 'rw', role: 'cover_position'},
+    {id: 102, code: 'percent_state', name: 'Position', type: 'value', min: 0, max: 100, scale: 0, unit: '%', access: 'ro', role: 'cover_position'},
   );
   validateSpec(spec);
 });
@@ -131,4 +133,27 @@ test('one gang may repeat a role another gang has, and a one-gang switch needs n
   validateSpec(spec);
   delete spec.datapoints[0].gang;
   validateSpec(spec);
+});
+
+for (const {what, datapoints, problem} of UNUSABLE) {
+  test(`refuses ${what}`, () => {
+    assert.deepEqual(problemsOf((spec) => { spec.datapoints = datapoints; }), [problem]);
+  });
+}
+
+test('lists these problems together with the others', () => {
+  const problems = problemsOf((spec) => {
+    spec.name = '';
+    spec.datapoints = [...UNUSABLE[0].datapoints, ...UNUSABLE[1].datapoints, ...UNUSABLE[3].datapoints];
+  });
+  assert.equal(problems.length, 4, problems.join('\n'));
+});
+
+test('a raw DP becomes no property, so its code can be anything', () => {
+  const spec = example();
+  spec.datapoints.push(
+    {id: 101, code: 'reset', name: 'Reset', type: 'raw', access: 'rw'},
+    {id: 102, code: 'power', name: 'Power', type: 'bitmap', access: 'ro'},
+  );
+  assert.equal(validateSpec(spec), spec);
 });

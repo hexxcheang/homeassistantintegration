@@ -70,6 +70,7 @@ async function bundle(root, model) {
   if (!(`datapoints/${model}.json` in metafile.inputs)) {
     throw new Error(`${source} does not import datapoints/${model}.json. Build the definition from its own spec.`);
   }
+  // This sees static imports only: a computed `import(name)` in a source cannot be seen here.
   const imports = Object.values(metafile.outputs).flatMap((output) => output.imports.map(({path}) => path));
   const refused = [...new Set(imports)].filter((path) => !isAllowedImport(path));
   if (refused.length) {

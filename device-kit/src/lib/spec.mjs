@@ -12,6 +12,34 @@ const MAX_UNITS = ['bytes', 'chars'];
 const LABEL_ROLES = ['label', 'scene_label'];
 const GANG_REQUIRED = ['label', 'scene_label', 'scene'];
 const GANG_ALLOWED = ['switch', ...GANG_REQUIRED];
+// The DP types a role can be made from. Labels depend on their encoding; a scene or an icon takes any type.
+const ROLE_TYPES = {
+  switch: ['bool'],
+  backlight: ['bool', 'value'],
+  power: ['value'],
+  current: ['value'],
+  voltage: ['value'],
+  energy: ['value'],
+  cover_control: ['enum'],
+  cover_position: ['value'],
+};
+const COVER_COMMANDS = ['open', 'stop', 'close'];
+const ROLE_PROPERTIES = {
+  switch: 'state',
+  label: 'name',
+  scene_label: 'scene_name',
+  scene: 'action',
+  cover_control: 'state',
+  cover_position: 'position',
+};
+// Several DPs may give these one property; which DPs may have the role at all is checked on its own.
+const SHARED_PROPERTY_ROLES = ['scene', 'cover_position'];
+const UNSUPPORTED_TYPES = ['raw', 'bitmap'];
+// Keys that ZHC's own converters take before the datapoints one: a DP named 'reset' would send a factory reset.
+const RESERVED_PROPERTIES = [
+  'scene_store', 'scene_recall', 'scene_add', 'scene_remove', 'scene_remove_all', 'scene_rename',
+  'read', 'write', 'command', 'reset', 'zclcommand',
+];
 const PLACEHOLDER_MANUFACTURER = '_TZE200_placeholder';
 const FICTIONAL_PREFIX = '_TZE200_maxsenex';
 
@@ -36,6 +64,19 @@ const isCount = (value) => Number.isInteger(value) && value >= 1;
 export function modelNameProblem(model) {
   if (typeof model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) return null;
   return `The model name '${model ?? ''}' is not usable. Use letters, digits, '-', '_' and '.', with no spaces.`;
+}
+
+/** A DP's property before any gang is added, or null for a DP the kit cannot support yet. */
+export function propertyName({role, type, property, code}) {
+  if (role === 'icon') return null;
+  if (role !== undefined) return ROLE_PROPERTIES[role] ?? role;
+  return UNSUPPORTED_TYPES.includes(type) ? null : (property ?? code);
+}
+
+/** The property a DP has in Zigbee2MQTT, or null. All scenes share one, whatever their gang. */
+export function propertyOf(dp) {
+  const name = propertyName(dp);
+  return name === null || dp.gang === undefined || dp.role === 'scene' ? name : `${name}_l${dp.gang}`;
 }
 
 /** The problems within the datapoint list itself. */
@@ -100,6 +141,15 @@ export function datapointProblems(datapoints) {
       say(`has role ${dp.role}, which takes no gang. Remove the gang.`);
     }
 
+    if (TYPES.includes(dp.type) && Object.hasOwn(ROLE_TYPES, dp.role) && !ROLE_TYPES[dp.role].includes(dp.type)) {
+      say(`has role ${dp.role}, which needs a DP of type ${ROLE_TYPES[dp.role].join(' or ')}, not ${dp.type}.`);
+    } else if (
+      dp.role === 'cover_control' && Array.isArray(dp.values) &&
+      !COVER_COMMANDS.every((command) => dp.values.includes(command))
+    ) {
+      say("has role cover_control and needs the values open, stop and close. Name them so, in the DP's own order.");
+    }
+
     if (LABEL_ROLES.includes(dp.role)) {
       if (!LABEL_ENCODINGS.includes(dp.encoding)) {
         say(`is a label and needs encoding, one of ${LABEL_ENCODINGS.join(', ')}.`);
@@ -111,23 +161,36 @@ export function datapointProblems(datapoints) {
       if (!MAX_UNITS.includes(dp.maxUnit)) say(`needs maxUnit, one of ${MAX_UNITS.join(', ')}.`);
     }
 
+    let roleTaken = false;
     if (ROLES.includes(dp.role)) {
       // A cover may take its target on one DP and report where it is on another.
       const side = dp.role === 'cover_position' && dp.access === 'ro' ? 'reports' : 'takes';
       const key = `${dp.role} ${dp.gang ?? ''} ${side}`;
-      if (roles.has(key)) {
+      roleTaken = roles.has(key);
+      if (roleTaken) {
         const gang = dp.gang === undefined ? '' : ` for gang ${dp.gang}`;
         problems.push(`The role ${dp.role} is used by ${roles.get(key)} and ${label}${gang}. Only one DP can have it.`);
       } else roles.set(key, label);
-    } else if (!hasRole) {
-      if (dp.gang !== undefined && dp.property === undefined) {
-        say('has a gang and no role, so it needs a property, for example "mode".');
-      } else {
-        const property = `${dp.property ?? dp.code}${dp.gang === undefined ? '' : `_l${dp.gang}`}`;
-        if (isText(dp.code) && properties.has(property)) {
-          problems.push(`${properties.get(property)} and ${label} would both be the property '${property}'. Change one.`);
-        } else properties.set(property, label);
-      }
+    }
+
+    if (!hasRole && dp.gang !== undefined && dp.property === undefined) {
+      say('has a gang and no role, so it needs a property, for example "mode".');
+      return;
+    }
+    if (roleTaken || (hasRole ? !ROLES.includes(dp.role) : !isText(dp.property ?? dp.code))) return;
+    const property = propertyOf(dp);
+    if (property === null) return;
+    const name = propertyName(dp);
+    if (RESERVED_PROPERTIES.includes(name)) {
+      say(
+        `would be the property '${name}', which Zigbee2MQTT keeps for itself. ` +
+          'Give it another "property", or another code where the export has no property.',
+      );
+    }
+    const owner = properties.get(property);
+    if (!owner) properties.set(property, {label, role: dp.role});
+    else if (owner.role !== dp.role || !SHARED_PROPERTY_ROLES.includes(dp.role)) {
+      problems.push(`${owner.label} and ${label} would both be the property '${property}'. Give one another role or property.`);
     }
   });
 

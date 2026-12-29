@@ -38,25 +38,6 @@ jobs:
       - run: git diff --exit-code custom_components/maxsen/frontend
         working-directory: .
 
-  device-kit:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: device-kit
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: device-kit/package-lock.json
-      - run: npm ci
-      - run: npm test
-      # The committed converters must be what the sources build to.
-      - run: npm run build -- --check
-      # Loads and drives the converters in the real Zigbee2MQTT, which it downloads.
-      - run: npm run test:z2m
-
   hassfest:
     runs-on: ubuntu-latest
     steps:

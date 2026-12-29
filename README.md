@@ -254,9 +254,8 @@ Everything here is for people changing the code; installers can skip it.
 
 ### Maxsen devices in Zigbee2MQTT
 
-The folder `device-kit/` is separate from the integration. It turns a Maxsen Zigbee device's list of
-Tuya datapoints into a tested file that teaches Zigbee2MQTT the device, so that its switches, sensors
-and screen labels appear in Home Assistant. Start with [device-kit/README.md](device-kit/README.md).
+The device definitions that teach Zigbee2MQTT the Maxsen devices are kept in a private Maxsen repository.
+Ask Maxsen for access.
 
 ## See it on your Mac
 
